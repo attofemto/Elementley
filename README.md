@@ -2,6 +2,14 @@
 
 Elementley is an independent clone of Mendeley Desktop, built as a Windows-local web app for reading, annotating, and organizing research PDFs. Each installation keeps a full offline library and exchanges changes through a dedicated Nextcloud WebDAV folder.
 
+## Screenshots
+
+Both views use a fictional demo library.
+
+![Elementley library with nested collections, a sortable paper table, and a metadata inspector](docs/screenshots/library.png)
+
+![Elementley PDF reader with a highlighted passage, annotation tools, and the Notes panel](docs/screenshots/pdf-reader.png)
+
 ## Set up and start
 
 Install 64-bit Python 3.11 or newer and Node.js 22.13 or newer. From this directory, run the following in PowerShell.
