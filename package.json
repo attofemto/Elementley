@@ -1,0 +1,11 @@
+{
+  "name": "didairot-paper-library-assets",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
+}

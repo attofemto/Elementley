@@ -1,0 +1,21 @@
+.reader-scroll[data-reader-layout] { overflow-anchor: none; scrollbar-gutter: stable; }
+.reader-layout {
+  position: relative;
+  display: grid;
+  gap: var(--reader-layout-gap);
+  width: max-content;
+  min-width: 100%;
+}
+.reader-layout-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--reader-layout-gap);
+}
+.reader-layout-page {
+  flex: none;
+  margin: 0;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+}
+.reader-layout .pdf-link { pointer-events: auto; cursor: pointer; }
+.reader-layout-error { padding: 1rem; color: var(--error); }

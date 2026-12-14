@@ -1,0 +1,129 @@
+# Elementley
+
+Elementley is a Windows-local web app for reading, annotating, and organizing research PDFs. Each installation keeps a full offline library and exchanges changes through a dedicated Nextcloud WebDAV folder.
+
+## Set up and start
+
+Install 64-bit Python 3.11 or newer and Node.js 22.13 or newer. From this directory, run the following in PowerShell.
+
+```powershell
+PowerShell.exe -NoProfile -File .\setup.ps1
+& .\Elementley.exe
+```
+
+Double-click **Elementley.exe** to start the local backend and open Elementley in a dedicated Edge or Chrome window. Launch it again to return to the existing Elementley window. The executable uses the Python environment and assets in the app folder. To run it in a terminal instead, use `.\.venv\Scripts\python.exe -m paper_library` and open [Elementley](http://127.0.0.1:8765). Press **Ctrl+C** to stop a terminal run. The backend keeps watching the inbox and synchronizing after the browser window closes.
+
+After you resize and close the dedicated window, Elementley restores its size the next time it opens. A window closed maximized reopens maximized.
+
+If the library folder is configured through a Windows junction, the launcher checks the underlying folder so it can reuse the running backend and dedicated browser profile.
+
+Setup creates an app-local Python environment and installs the pinned PDF.js browser bundle. It checks the SHA-256 digests of the upstream CSL styles and locale before installing them. PDF rendering and citation formatting use those local assets. Choose among APA 7, IEEE, ACS, Chicago author–date, Harvard (Cite Them Right), MLA 9, Nature, Vancouver (NLM), AMA 11, American Physical Society, Optica, and Science. [Citation Style Language styles](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e)
+
+The default app data folder is `%LOCALAPPDATA%\Elementley`. Set `PAPER_LIBRARY_HOME` before launch to run with a separate library, for example when rehearsing migration or sync.
+The launcher checks the running backend's data folder before reusing it. If port 8765 is already serving another library, close that backend before opening the requested one.
+
+```powershell
+$env:PAPER_LIBRARY_HOME = Join-Path $env:LOCALAPPDATA 'Elementley-Interop'
+.\.venv\Scripts\python.exe -m paper_library
+```
+
+For scanned pages, install Tesseract and make `tesseract.exe` available on the PATH used to launch the backend. A Conda installation at `.ocr-runtime` in the app folder also works. In **Settings**, choose installed OCR language codes, such as `eng` or `eng+ces`. [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+
+Elementley refreshes the local full-text index when the PDF decoder or OCR runtime changes. The index is generated separately on each PC.
+
+## Organize and annotate
+
+1. In **Settings**, choose separate folders for the watched inbox, managed PDFs, and BibTeX exports. The default PDF path template is `{year}/{firstAuthor}/{title}.pdf`. Use **Preview moves** to check how a template change will reorganize the managed files.
+2. Use **Add files**, choose **Add folder**, or drop PDFs or a folder into the library. Folder imports include PDFs in subfolders and use the collection selected when the import began. You can also drop PDFs into the watched inbox. Sort the paper table by its column headings or narrow it using the metadata filters. Edit the selected paper in **Details** and use **DOI lookup** to preview corrections. Enter a **Short publication name** or select the abbreviation in the preview when Crossref supplies one. Citation styles that request the short name use it, and journal entries in BibTeX export it as `shortjournal`. Update each editing PC before syncing changes to this field. Turn on **Recycle inbox files after verified synchronization** to clean up successfully synchronized imports.
+3. Double-click a paper to open a PDF tab. Elementley remembers the page, scroll position, and zoom for each PDF revision on this PC, even after you close the app. Opening a search result or annotation jumps to its page. Highlight text or an area on a scan, or add notes. Reopen the managed PDF in a desktop reader to see the saved annotations.
+4. Add articles to collections in **My Library**. The app writes each collection’s `.bib` file to your export folder. Select **Copy citation** or use **Ctrl+Shift+Y**, configurable in **Settings**, for a formatted reference. Choose **Copy as → LaTeX citation command** to copy `\cite{Key}` with the same key used in the export. In the PDF reader, these actions use the paper in the active tab.
+
+A collection named **Laser optics** exports to `Laser-optics.bib`. Elementley adds a suffix when filenames collide and keeps the assigned filename after a collection rename. Use the actual filename stem in LaTeX, for example `\bibliography{Laser-optics}`, with the export folder on your bibliography search path. When Elementley renames a verified legacy `collection-….bib` file during the upgrade, update any `\bibliography` commands that still name the old file.
+
+In the paper table, **Ctrl+click** toggles a paper in the selection and **Shift+click** selects a range. With a paper title focused, use **Ctrl+Space** to toggle it or **Shift+Up/Down** to extend the range. Choose **Add selected to collection** to file the selection. **Copy citations** and the configured shortcut copy the selected papers as one bibliography in the current CSL style. The **Copy as** menu also offers BibTeX entries and one LaTeX command with the selected keys in table order, such as `\cite{KeyA,KeyB}`.
+
+Open **Edit collection → Move collection to Trash** to remove a collection and its subcollections from the library tree. Their papers stay in **All Documents** and in other active collections. In **Trash → Removed collections**, choose **Restore** to recover the original folder structure and memberships. Removed collections keep their last BibTeX export on disk. Restoring regenerates the same filenames. Update each synced PC before syncing collection removals.
+
+Choose **Add tags** with multiple papers selected to append tags to their current lists in one save. Enter one tag per line or use commas or semicolons. If a selected paper has a tag conflict, resolve it in **Conflicts** before applying the group edit.
+
+Use the star and status dot in the literature table to set Favorite and Read or Unread. Choose a column heading to sort. **Added** uses the recorded import date or an available Mendeley creation date. A dash shows an unknown date.
+
+**Favorites** lists starred papers. **Unsorted** lists papers outside all collections. **Recently Added** includes papers added up to 14 calendar dates ago. **Recently Read** shows papers from the 20 most recently opened PDF attachments, with the **Last Read** column. Opening a PDF records reading history independently of its Read or Unread status. That history syncs when Nextcloud is configured.
+
+Use **Add reference** to enter a citation before you have a PDF. If you're in a collection, Elementley files the reference there and includes it in that collection's `.bib` export. When the file is available, select the reference and use **Contents → Main PDF → Attach main PDF**. The attachment keeps the reference's existing metadata, citation key, date, and collections.
+
+To bring in a bibliography, choose **Add reference → Import BibTeX**, select a `.bib` file, and choose **Preview import**. Check the citation keys, warnings, and destination collection before choosing **Import references**. Elementley preserves citation-key spelling and existing edits on matching references. Distinct papers that share a key are flagged for review. The import reads reference metadata. Attach PDFs separately or use the one-time Mendeley migration for matching original PDFs and eligible legacy annotations.
+
+**Automatically mark papers as read** is off by default. Enable it under **Settings** to check the active main PDF every 30 seconds. When the visible position passes 60% of the paper, Elementley can mark it as read. After reopening at a saved spot, scroll or navigate the PDF to resume automatic progress checks. A manual or synchronized read-status change made after opening that PDF takes precedence.
+
+To attach supporting material, select a paper and open **Contents → Supplementary files → Add files**. Supplementary PDFs open and accept annotations in the reader. Other file types download in their original format. Each synchronized PC keeps a local copy with the paper.
+
+In **Contents**, choose **Remove** next to a main or supplementary file, then confirm **Remove from paper**. Elementley keeps the managed copy and its annotations. Open **Removed files** to restore a file and choose a revision when several are available. Update every synced PC before syncing file removals. When another PC edits the same file offline, both choices appear in **Conflicts** and Elementley shows the last agreed PDF until someone resolves them.
+
+In an open PDF, **Contents** also shows the document's embedded outline. Expand a section to see its headings. Select a heading to jump to it, and use **Back** and **Forward** to revisit the earlier page and scroll position.
+
+The reader’s **Notes** pane lists notes and highlights from every page of the open PDF. Select a mark to jump to its position. **Back** and **Forward** retrace those jumps. You can edit marks made in Elementley from the list, including while you’re on another page.
+
+Choose **Annotation color** in the PDF toolbar to set the color for new text highlights, area highlights, and sticky notes in the current browsing session. To recolor an existing mark, choose **Edit** beside it in **Notes**. Saving embeds the color in the managed PDF.
+
+Hold **Ctrl** and scroll over the PDF to zoom the document. The toolbar zoom buttons use the same range.
+
+Press **Ctrl+F** or choose **Find** to search the open PDF. Use **Ctrl+G** and **Ctrl+Shift+G** to step through matches. Find marks selectable matches on the page and shows a text excerpt for matches from indexed scans. Press **Esc** to close Find.
+
+Select **Move to Trash** to hide a paper from active collections, search results, and generated BibTeX. Open **Trash** to read the paper or download its files. **Restore** returns the paper to its existing collections with its files and annotations. Use **Remove from collection** to remove only a paper's direct membership in the selected collection. Update Elementley on all synchronized PCs before syncing a Trash change. If an offline edit overlaps a Trash action, choose the paper's location in **Conflicts**.
+
+## Migrate from Mendeley once
+
+1. Register an application with Mendeley using the callback `http://127.0.0.1:8765/api/v1/migration/callback`. Keep the application ID and secret available for the migration form. [Mendeley application registration](https://dev.mendeley.com/reference/topics/application_registration.html)
+2. In **Settings**, choose **Open migration**, enter the application ID and secret, and continue to Mendeley to sign in. Return to Elementley and select **Check sign-in**. If you closed the Mendeley tab, use **Cancel sign-in** to start again.
+3. If Elementley already holds the pilot, keep **Existing pilot papers only** selected. Elementley checks the existing PDF copies for exact matches. You can also supply a folder containing the exact archive copies. To preserve the pilot papers’ folder paths, check **Include Mendeley collections**. This reads personal folder names and their membership IDs, including IDs outside the pilot. The preview keeps the pilot memberships and the folders needed for their paths. [Mendeley folder API](https://dev.mendeley.com/methods/#folders)
+4. To import the full library, choose **Full Mendeley library** and supply the archive root. Expand **Exact PDF matches**, **Collections**, and **Papers without local PDFs** in the preview when available. Choose a PDF for each DOI suggestion you can confirm before importing. You can reopen a completed preview while the backend is running and Mendeley remains connected. Review your DOI selections after reopening.
+5. After import, check collections, citation keys, and an annotated managed PDF. The migration report identifies unmatched files and legacy annotations skipped because their exact file or coordinates could not be verified. The app disconnects the Mendeley account after migration.
+
+## Connect another PC through Nextcloud
+
+1. In Nextcloud, choose a dedicated folder for Elementley synchronization. In the first PC’s **Settings**, paste a password-protected share link with editing access and enter its share password. You can also enter the folder’s HTTPS WebDAV URL, your Nextcloud username, and a Nextcloud app password. An account URL typically ends with `/remote.php/dav/files/your-username/Elementley`. [Nextcloud WebDAV](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
+2. Save the settings and use **Sync**. Check **Activity** for the result. The application stores PDF bases and change records in the remote folder. The organized PDFs and BibTeX files are generated on each PC.
+3. Install the same Elementley version on the other PC. Start with an empty local library, point **Settings** at the same Nextcloud folder, and sync to download the library. Then disconnect and open a PDF to verify offline access. Each PC can use its own watched, managed, and BibTeX directories.
+4. Changes made offline are queued. After both PCs reconnect, check **Conflicts** for edits that need a decision. Confirmed resolutions synchronize like other changes.
+
+## Verify the app
+
+The automated tests use temporary libraries and simulated HTTP services. Install the test runner in the app environment.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install 'pytest>=8,<10'
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
+
+Run `tests\verify_literature_browser.py` to test the compact table and paper-state controls. Run `tests\verify_article_trash_browser.py` to test Trash, Restore, and conflict updates across browser tabs. Both use disposable libraries.
+
+Run `tests\verify_folder_import_browser.py` to check the native folder picker, recursive directory drops, and destination collection during a batch. Run `tests\verify_metadata_browser.py --facets-only` to check exact facet choices and typed partial matches with synthetic metadata.
+
+Run `tests\verify_attachment_detach_browser.py` to check removal and restoration in the library and reader, including what happens to open tabs after a synchronized removal.
+
+Run `tests\verify_collection_removal_browser.py` to check nested collection removal, restoration, and BibTeX updates while an unrelated collection or an open PDF remains available.
+
+Run `tests\verify_literature_selection_browser.py` to exercise keyboard and mouse selection, collection filing, and formatted citations, BibTeX, and LaTeX copying in the browser clipboard. With `pdflatex`, `bibtex`, and `pdftotext` on PATH, add `--compile-bibtex` to compile the command and BibTeX read back from the clipboard.
+
+Run `tests\verify_windows_citation_clipboard.py --channel msedge` or `--channel chrome` to check the library button, configured shortcut, and reader button against the real Windows clipboard. The headed browser uses a disposable library and profile. The test starts with an empty clipboard and clears each synthetic result after verifying its exact text.
+
+Run `tests\verify_bulk_tags_browser.py` to check tags on multiple selected papers, refresh the tag filter, and verify that a tag conflict prevents a partial save.
+
+Run `tests\verify_bibtex_import_browser.py` to check preview before saving, preserved citation keys, collection exports, duplicate-key warnings, and safe reruns. This rehearsal uses a disposable library.
+
+Run `tests\verify_latex_collection.py` with `pdflatex`, `bibtex`, and `pdftotext` on PATH to compile a copied LaTeX citation against a generated collection export. It also checks that renaming the collection preserves the bibliography filename and bytes.
+
+Run `tests\verify_launcher_foreground.py --setup-only` to check reuse alongside a same-title page on a private Windows desktop. Run `tests\verify_launcher_foreground.py --auto-foreground` on the interactive Windows desktop to check the handoff after the disposable starter obtains focus. The same runner without either option waits for **Verify foreground** in the starter window.
+
+Run `tests\verify_metadata_browser.py` with Tesseract installed and internet access to test metadata filters, OCR page search, and live Crossref and DataCite correction using public example DOIs. Run `tests\verify_portable_annotations_browser.py` with `pdftoppm` and `openssl` on PATH to reopen synthetic annotated PDFs in independent PDF engines and check signed and locked files. Both runners use disposable library data.
+
+Run `tests\verify_author_extraction_browser.py` with the original Chemical Physics and Science PDFs from the two author reports, in that order. The runner verifies the input hashes, imports both PDFs one after the other through **Add files**, and compares the authors in the library and reader with the printed bylines.
+
+For a live rehearsal, use fresh app data on two PCs, a dedicated test Nextcloud folder, and copies of sample PDFs. Annotate the same PDF on both PCs while disconnected and edit one metadata field differently on each. Reconnect in both orders, check that both highlights appear in an independent reader, resolve the field conflict, and check that a fresh library can download the result. Drop another PDF while the browser is closed, locate it by page text, and compile a LaTeX document using a generated collection’s `.bib` file.
+
+`tests\verify_windows_nextcloud_hosts.py` records the separate-PC evidence. Use `prepare <empty-home> <rehearsal-uuid> <first-editor> <role>` on each PC before launching Elementley with `PAPER_LIBRARY_HOME` set to that home. Use `workstation`, `laptop`, and `fresh` as role names. All three PCs use the same UUID and first-editor name for one reconnect order. Run `capture <test-home> <empty|offline|conflicted|converged> <receipt.json>` at each applicable checkpoint. Then use `compare <workstation.json> <laptop.json> <fresh.json>` with the converged receipts. The comparison checks three distinct Windows installations, the canonical change journal, attachment checksums, and local PDF and BibTeX outputs. Keep the offline and conflict receipts with the comparison, and use fresh homes and a separate test folder for the other reconnect order.
+
+The opt-in Nextcloud integration suite runs against a disposable account on a real WebDAV server. Set `ELEMENTLEY_NEXTCLOUD_TEST_URL` to that account's WebDAV root and supply `ELEMENTLEY_NEXTCLOUD_TEST_USER` and `ELEMENTLEY_NEXTCLOUD_TEST_PASSWORD` in the test process. Run `pytest tests/test_nextcloud_live.py -q`. When the server uses HTTPS, the suite also tests saving a test app password in Windows Credential Manager and signing in through Elementley's Settings API.

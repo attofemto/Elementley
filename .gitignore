@@ -1,0 +1,12 @@
+.venv/
+node_modules/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+paper_library/static/vendor/
+.browser-check/
+.test-*/
+.ocr-runtime/
+/Elementley.exe
+/Mendeley Desktop 1.19.8 feature inventory.md
+/launcher/.build-*/

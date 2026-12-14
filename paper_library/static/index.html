@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Elementley</title>
+  <link rel="icon" href="/static/favicon.ico?v=ece21830657c" type="image/x-icon" sizes="16x16 20x20 24x24 28x28 32x32 40x40 48x48 64x64 96x96 128x128 256x256">
+  <link rel="stylesheet" href="/static/app.css?v=eb388631420b">
+  <link rel="stylesheet" href="/static/reader-layouts.css?v=fffe72d229c1">
+  <link rel="stylesheet" href="/static/desktop.css?v=c9edf4e6aada">
+  <script type="module" src="/static/app.js?v=f8120b75fd35"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#library" aria-label="Elementley home">
+      <img class="brand-mark" src="/static/elementley-mark.png?v=b0dedd5d030d" width="23" height="34" alt="">
+      <span>Elementley</span>
+    </a>
+    <div class="topbar-tools" aria-label="Library actions">
+      <button id="library-navigation-toggle" class="icon-button panel-toggle" type="button" aria-controls="library-navigation" aria-expanded="true" aria-label="Hide library navigation" title="Hide library navigation" data-expanded-label="Hide library navigation" data-collapsed-label="Show library navigation"><span class="panel-toggle-icon" aria-hidden="true"></span></button>
+      <button id="import-button" class="button primary" type="button"><span aria-hidden="true">＋</span> Add files</button>
+      <button id="import-folder-button" class="button quiet" type="button">Add folder</button>
+      <button id="toolbar-collection" class="button quiet" type="button">New collection</button>
+      <span class="toolbar-separator" aria-hidden="true"></span>
+      <button id="toolbar-open" class="button quiet" type="button" disabled>Open PDF</button>
+      <button id="toolbar-citation" class="button quiet" type="button" disabled>Copy citation</button>
+      <button id="toolbar-copy-as" class="button quiet" type="button" aria-haspopup="dialog" disabled>Copy as</button>
+      <input id="import-files" class="sr-only" type="file" accept="application/pdf,.pdf" multiple tabindex="-1" aria-label="Select PDFs to import">
+      <input id="import-folder" class="sr-only" type="file" webkitdirectory tabindex="-1" aria-label="Select a folder of PDFs to import">
+    </div>
+    <div class="topbar-utilities">
+      <nav class="topbar-navigation" id="topbar-views" aria-label="Workspace pages">
+        <button type="button" class="button quiet" data-view="activity">Activity</button>
+        <button type="button" class="button quiet" data-view="settings">Settings</button>
+      </nav>
+      <button id="sync-button" class="sync-button" type="button"><span class="status-dot" aria-hidden="true"></span><span id="sync-label">Sync</span></button>
+    </div>
+  </header>
+  <div id="document-tabs" class="document-tabs" hidden aria-label="Open documents"></div>
+
+  <div id="library-workspace" class="workspace">
+    <aside id="library-navigation" class="sidebar" aria-label="Library navigation">
+      <h2 class="pane-heading">My Library</h2>
+      <nav class="nav-list" id="views">
+        <button type="button" class="nav-button active" data-view="library" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span> All Documents <span class="count" id="library-count"></span></button>
+        <button type="button" class="nav-button" data-view="recently-added"><span class="nav-icon" aria-hidden="true">+</span> Recently Added</button>
+        <button type="button" class="nav-button" data-view="recently-read"><span class="nav-icon" aria-hidden="true">◷</span> Recently Read</button>
+        <button type="button" class="nav-button" data-view="favorites"><span class="nav-icon" aria-hidden="true">★</span> Favorites</button>
+        <button type="button" class="nav-button" data-view="review"><span class="nav-icon" aria-hidden="true">◇</span> Needs review <span class="count" id="review-count"></span></button>
+        <button type="button" class="nav-button" data-view="unsorted"><span class="nav-icon" aria-hidden="true">▱</span> Unsorted</button>
+        <button type="button" class="nav-button" data-view="trash"><span class="nav-icon" aria-hidden="true">🗑︎</span> Trash</button>
+        <button type="button" class="nav-button" data-view="conflicts"><span class="nav-icon" aria-hidden="true">⇄</span> Conflicts <span class="count" id="conflict-count"></span></button>
+      </nav>
+      <div class="collection-heading">
+        <h2>Collections</h2>
+        <button type="button" id="collapse-collections" class="button quiet collection-collapse" aria-controls="collection-tree" disabled>Collapse all</button>
+        <button type="button" id="new-collection" class="icon-button" aria-label="Create collection" title="Create collection">+</button>
+      </div>
+      <nav class="collection-tree" id="collection-tree" aria-label="Collections"></nav>
+      <details class="facet-pane" open>
+        <summary>Filter by</summary>
+        <label class="sr-only" for="facet-kind">Metadata to browse</label>
+        <select id="facet-kind">
+          <option value="author">Authors</option>
+          <option value="publication">Publications</option>
+          <option value="tag">Tags</option>
+          <option value="year">Years</option>
+        </select>
+        <label class="sr-only" for="facet-search">Find a filter value</label>
+        <input id="facet-search" type="search" placeholder="Find a filter value">
+        <div id="facet-values" class="facet-values"></div>
+      </details>
+    </aside>
+    <div id="library-navigation-resize" class="panel-resize-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="library-navigation" aria-label="Resize library navigation"></div>
+
+    <main id="content" class="main" tabindex="-1">
+      <section id="library-view" aria-labelledby="page-title">
+        <div class="page-heading">
+          <div>
+            <h1 id="page-title">All Documents</h1>
+          </div>
+          <div class="heading-tools" id="heading-tools">
+            <button type="button" id="article-detail-toggle" class="icon-button panel-toggle" aria-controls="article-detail" aria-expanded="true" aria-label="Hide paper details" title="Hide paper details" data-expanded-label="Hide paper details" data-collapsed-label="Show paper details"><span class="panel-toggle-icon" aria-hidden="true"></span></button>
+            <button type="button" class="button secondary" id="add-reference">Add reference</button>
+            <button type="button" class="button secondary" id="add-selected-collection" hidden>Add selected to collection</button>
+            <button type="button" class="button secondary" id="merge-selected-papers" aria-haspopup="dialog" hidden>Merge selected papers</button>
+            <button type="button" class="button secondary" id="add-selected-tags" aria-haspopup="dialog" disabled>Add tags</button>
+            <button type="button" class="button secondary" id="edit-collection" hidden>Edit collection</button>
+            <button type="button" class="button secondary" id="toolbar-trash" hidden>Move to Trash</button>
+          </div>
+        </div>
+        <p id="collection-locked" class="warning small" hidden>Resolve this collection’s <a href="#conflicts">conflicts</a> before changing it.</p>
+        <form id="search-form" class="search-form" role="search">
+          <div class="search-bar">
+            <label class="search-input" for="search"><span class="search-icon" aria-hidden="true"></span><span class="sr-only">Search papers</span><input id="search" type="search" placeholder="Search papers or full text" autocomplete="off" spellcheck="false"></label>
+            <button type="button" class="button secondary" id="filters-button" aria-expanded="false" aria-controls="filters">Filters</button>
+          </div>
+          <fieldset id="filters" class="filter-panel" hidden>
+            <legend class="sr-only">Filter by metadata</legend>
+            <label>Title<input name="title" type="text"></label>
+            <label>Author<input name="author" type="text"></label>
+            <label>Publication<input name="publication" type="text"></label>
+            <label>Year<input name="year" type="text" inputmode="numeric" maxlength="4"></label>
+            <label>DOI<input name="doi" type="text"></label>
+            <label>Tag<input name="tag" type="text"></label>
+            <div class="filter-tools"><button type="button" class="button quiet" id="clear-filters">Clear filters</button><button type="submit" class="button dark">Apply filters</button></div>
+          </fieldset>
+        </form>
+        <section id="removed-collections" class="panel" aria-labelledby="removed-collections-heading" hidden>
+          <h2 id="removed-collections-heading">Removed collections</h2>
+          <ul id="removed-collection-list"></ul>
+        </section>
+        <div id="library-grid" class="library-grid">
+          <div id="article-list" class="article-list" aria-label="Papers"><p class="empty">Loading your library…</p></div>
+          <div id="article-detail-resize" class="panel-resize-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="article-detail" aria-label="Resize paper details"></div>
+          <aside id="article-detail" class="article-detail" aria-label="Paper details"></aside>
+        </div>
+        <div id="library-result" class="library-result" aria-live="polite"></div>
+      </section>
+      <section id="aux-view" aria-labelledby="aux-title" hidden></section>
+    </main>
+  </div>
+
+  <section id="reader" class="reader" role="tabpanel" aria-label="PDF reader" hidden>
+    <header class="reader-top">
+      <button type="button" class="button secondary" id="reader-close">← Library</button>
+      <button type="button" class="button secondary" id="reader-tools-toggle" aria-controls="reader-tools-panel" aria-expanded="true" data-expanded-label="Collapse PDF tools" data-collapsed-label="Expand PDF tools">Tools</button>
+      <h2 class="sr-only" id="reader-title">PDF reader</h2>
+      <p class="reader-save-status" id="reader-state" role="status"></p>
+      <button type="button" class="button secondary" id="reader-inspector-toggle" aria-controls="reader-inspector-panel" aria-expanded="true" data-expanded-label="Collapse paper inspector" data-collapsed-label="Expand paper inspector">Inspector</button>
+    </header>
+    <div class="reader-body" id="reader-body">
+      <aside class="reader-tools" id="reader-tools-panel" aria-label="PDF tools">
+        <div class="reader-tools-content">
+          <div class="reader-control-group" role="group" aria-label="PDF history">
+            <button type="button" class="icon-button" id="reader-back" title="Back in PDF" aria-label="Back in PDF" disabled>←</button>
+            <button type="button" class="icon-button" id="reader-forward" title="Forward in PDF" aria-label="Forward in PDF" disabled>→</button>
+          </div>
+          <div class="reader-control-group" aria-label="Page navigation">
+            <button type="button" class="icon-button" id="reader-previous" title="Previous page" aria-label="Previous page">‹</button>
+            <label class="sr-only" for="reader-page">Page number</label><input id="reader-page" type="number" min="1" value="1">
+            <span id="reader-page-count"></span>
+            <button type="button" class="icon-button" id="reader-next" title="Next page" aria-label="Next page">›</button>
+          </div>
+          <label class="reader-layout-control">Page layout
+            <select id="reader-layout-mode">
+              <option value="single">Single page</option>
+              <option value="continuous">Continuous scrolling</option>
+              <option value="two-page">Two pages side by side</option>
+            </select>
+          </label>
+          <div class="reader-control-group" aria-label="Zoom">
+            <button type="button" class="icon-button" id="reader-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+            <output id="reader-zoom" aria-live="polite">100%</output>
+            <button type="button" class="icon-button" id="reader-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+            <select id="reader-zoom-mode" aria-label="PDF zoom mode">
+              <option value="fixed">Fixed zoom</option>
+              <option value="fit-width">Fit width</option>
+              <option value="fit-page">Fit page</option>
+            </select>
+          </div>
+          <div class="reader-control-group" role="group" aria-label="PDF rotation">
+            <button type="button" class="icon-button" id="reader-rotate-left" aria-label="Rotate counterclockwise" title="Rotate counterclockwise" disabled>↶</button>
+            <button type="button" class="icon-button" id="reader-rotate-right" aria-label="Rotate clockwise" title="Rotate clockwise" disabled>↷</button>
+          </div>
+          <div class="reader-control-group" role="group" aria-label="Reader view">
+            <button type="button" class="button secondary" id="reader-pan" aria-pressed="false" disabled>Pan</button>
+            <button type="button" class="button secondary" id="reader-fullscreen">Full screen</button>
+          </div>
+          <button type="button" class="button secondary" id="reader-find-toggle" aria-label="Find in PDF" aria-controls="reader-find" aria-expanded="false" title="Find in PDF (Ctrl+F)" disabled>Find</button>
+          <div class="reader-control-group reader-annotation-tools" role="group" aria-label="Add annotations">
+            <label class="annotation-color-field" title="Annotation color">
+              <span class="sr-only">Annotation color</span><span class="annotation-color-swatch" aria-hidden="true"></span>
+              <select id="reader-annotation-color"></select>
+            </label>
+            <button type="button" class="button secondary" id="reader-highlight">Highlight selection</button>
+            <button type="button" class="button secondary" id="reader-area" aria-pressed="false">Area highlight</button>
+            <button type="button" class="button secondary" id="reader-note" aria-pressed="false">Add note</button>
+            <span class="muted small" id="reader-layout-annotation-help" hidden>Switch to Single page to add annotations.</span>
+          </div>
+          <div id="reader-find" class="reader-find" role="search" aria-label="Find in PDF" hidden>
+            <input id="reader-find-query" type="search" aria-label="Find text in PDF" placeholder="Find in PDF" autocomplete="off" spellcheck="false">
+            <button type="button" class="icon-button" id="reader-find-previous" aria-label="Previous match" title="Previous match (Ctrl+Shift+G)" disabled>‹</button>
+            <button type="button" class="icon-button" id="reader-find-next" aria-label="Next match" title="Next match (Ctrl+G)" disabled>›</button>
+            <output id="reader-find-status" role="status" aria-live="polite"></output>
+            <button type="button" class="icon-button" id="reader-find-close" aria-label="Close Find" title="Close Find (Esc)">×</button>
+            <p id="reader-find-context" class="reader-find-context"></p>
+          </div>
+          <div class="reader-file-tools">
+            <button type="button" class="button secondary" id="reader-citation">Copy citation</button>
+            <button type="button" class="button secondary" id="reader-copy-as" aria-haspopup="dialog">Copy as</button>
+            <a class="button secondary" id="reader-download" download>Download PDF</a>
+          </div>
+        </div>
+        <div class="panel-resize-handle reader-panel-resize" id="reader-tools-resize" role="separator" aria-label="Resize PDF tools" tabindex="0" aria-orientation="vertical" aria-controls="reader-tools-panel"></div>
+      </aside>
+      <div class="reader-scroll" id="reader-scroll" tabindex="0" aria-label="PDF page">
+        <p id="reader-message" class="reader-message" role="status"></p>
+        <form id="reader-password" class="reader-password stack" autocomplete="off" hidden>
+          <label>PDF password<input type="password" id="reader-password-value" autocomplete="new-password" aria-describedby="reader-message" required></label>
+          <div class="button-row">
+            <button type="button" class="button secondary" id="reader-password-cancel">Cancel</button>
+            <button type="submit" class="button dark">Open read-only</button>
+          </div>
+        </form>
+        <button type="button" class="button secondary" id="reader-password-retry" hidden>Enter password</button>
+        <div id="paper-page" class="paper-page" hidden></div>
+        <button type="button" class="button dark reader-selection-action" id="reader-selection-action" aria-label="Highlight selected text" hidden>Highlight</button>
+      </div>
+      <aside class="reader-sidebar" id="reader-inspector-panel" aria-label="Paper details">
+        <div class="panel-resize-handle reader-panel-resize" id="reader-inspector-resize" role="separator" aria-label="Resize paper inspector" tabindex="0" aria-orientation="vertical" aria-controls="reader-inspector-panel"></div>
+        <div class="inspector-tabs" role="group" aria-label="Paper inspector">
+          <button type="button" data-reader-view="details" aria-controls="reader-details" aria-pressed="true">Details</button>
+          <button type="button" data-reader-view="notes" aria-controls="reader-notes" aria-pressed="false">Notes</button>
+          <button type="button" data-reader-view="files" aria-controls="reader-files" aria-pressed="false">Contents</button>
+        </div>
+        <div id="reader-details" class="reader-sidebar-content reader-inspector"></div>
+        <div id="reader-notes" class="reader-sidebar-content" hidden>
+          <h3>Notes</h3>
+          <div id="reader-annotations"></div>
+        </div>
+        <div id="reader-files" class="reader-sidebar-content reader-inspector" hidden>
+          <section class="pdf-outline" aria-labelledby="reader-outline-heading">
+            <h3 id="reader-outline-heading">PDF outline</h3>
+            <div id="reader-outline"></div>
+          </section>
+          <div id="reader-paper-files"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" class="icon-button" id="dialog-close" aria-label="Close dialog">×</button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <noscript><p class="no-script">Enable JavaScript to use Elementley.</p></noscript>
+</body>
+</html>
