@@ -1,6 +1,6 @@
 # Elementley
 
-Elementley is a Windows-local web app for reading, annotating, and organizing research PDFs. Each installation keeps a full offline library and exchanges changes through a dedicated Nextcloud WebDAV folder.
+Elementley is an independent clone of Mendeley Desktop, built as a Windows-local web app for reading, annotating, and organizing research PDFs. Each installation keeps a full offline library and exchanges changes through a dedicated Nextcloud WebDAV folder.
 
 ## Set up and start
 
