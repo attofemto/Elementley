@@ -65,6 +65,7 @@ let renderPaperPanel;
 let renderLibraryPanel;
 let markPaperRead;
 let recordPdfOpen;
+let readViewDefaults = () => ({});
 let readingCheck;
 let positionSave;
 let panSelected = false;
@@ -181,6 +182,7 @@ export function activeReaderArticle() { return state?.article; }
 
 export function connectReaderAutoRead(markRead) { markPaperRead = markRead; }
 export function connectReaderHistory(onOpen) { recordPdfOpen = onOpen; }
+export function connectReaderDefaults(getDefaults) { readViewDefaults = getDefaults; }
 
 function checkReadingProgress(context) {
   const page = visiblePage(context);
@@ -229,12 +231,19 @@ function queueReadingPosition(context) {
   }, 400);
 }
 
-function restoreReadingPosition(context, base) {
+function restoreReadingPosition(context, base, defaults) {
   const explicitPage = context.openAtPage;
   context.openAtPage = undefined;
   if (context.documentBase !== base) {
     const saved = context.savedPosition?.base === base ? context.savedPosition : null;
-    const location = saved || { page: 0, top: 0, left: 0, scale: 1 };
+    const location = saved || {
+      page: 0, top: 0, left: 0, scale: Number(defaults.pdf_default_zoom_percent ?? 100) / 100,
+      zoom_mode: defaults.pdf_default_zoom_mode ?? "fixed",
+    };
+    context.layout = defaults.pdf_default_layout ?? "single";
+    context.layoutZoom.clear();
+    context.layoutLocation = null;
+    context.mode = panSelected && !isAlternateLayout(context) ? "pan" : null;
     context.page = explicitPage ?? location.page;
     context.scale = location.scale;
     context.zoomMode = location.zoom_mode || "fixed";
@@ -798,7 +807,10 @@ async function loadPdf(context, visit = context.visit) {
 }
 
 async function showLoadedPdf(context, document, visit) {
-  restoreReadingPosition(context, context.base || context.attachment.base);
+  const base = context.base || context.attachment.base;
+  const defaults = context.documentBase !== base ? await readViewDefaults() : null;
+  if (!isActive(context, visit) || context.document !== document) return;
+  restoreReadingPosition(context, base, defaults);
   context.page = Math.max(0, Math.min(document.numPages - 1, num(context.page)));
   pdfFind.activate(context);
   pageInput.max = document.numPages;
@@ -1663,7 +1675,9 @@ rotateRight.addEventListener("click", () => rotatePdf(90));
 panButton.addEventListener("click", () => setMode("pan"));
 fullscreenButton.addEventListener("click", () => toggleReaderFullscreen().catch(report));
 document.addEventListener("fullscreenchange", () => {
-  fullscreenButton.textContent = readerIsFullscreen() ? "Exit full screen" : "Full screen";
+  const fullscreen = readerIsFullscreen();
+  fullscreenButton.querySelector("span").textContent = fullscreen ? "Exit full screen" : "Full screen";
+  fullscreenButton.querySelector("use").setAttribute("href", fullscreen ? "#reader-icon-compress" : "#reader-icon-expand");
 });
 for (const button of [highlightButton, selectionAction]) {
   button.addEventListener("pointerdown", (event) => event.preventDefault());

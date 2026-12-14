@@ -1,4 +1,4 @@
-import { actions, api, closeDialog, dialog, escape, field, listenForm, report, routeId, toast } from "./ui.js";
+import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, report, routeId, toast } from "./ui.js";
 
 const labels = {
   article: "Paper", attachment: "PDF", annotation: "Annotation", collection: "Collection", membership: "Collection membership",
@@ -40,17 +40,25 @@ function removalChoice(item, value) {
   return value ? "Move to Trash" : "Keep in Library";
 }
 
-export function renderActivity(status, target, refresh) {
-  const imports = status.imports || [];
+export function renderActivity(status, target, refresh, openImportedPdf) {
+  const imports = (status.imports || []).map((item) => {
+    const duplicate = item.state === "imported" && item.commit === null && item.id && item.attachment;
+    return `<li><strong>${escape(item.name || "PDF")}</strong> · ${escape(duplicate ? "Already in library" : item.state || "Queued")}
+      ${duplicate ? `<button class="button quiet small" type="button" data-import-paper="${escape(item.id)}" data-import-pdf="${escape(item.attachment)}">Open PDF</button>` : ""}
+      ${item.error ? `<p class="error small">${escape(item.error)}</p>` : ""}</li>`;
+  });
   const warnings = status.warnings || [];
   const synced = status.last_sync ? new Date(status.last_sync) : null;
   target.innerHTML = `${heading("Activity", '<button class="button secondary" type="button" data-refresh>Refresh</button>')}
     <div class="settings-grid"><section class="panel"><h2>Nextcloud sync</h2>
       <p>${escape(status.sync_state || "Idle")}</p>${synced && Number.isFinite(synced.getTime()) ? `<p class="muted small">Last sync ${escape(synced.toLocaleString())}</p>` : ""}
       ${status.error ? `<p class="error">${escape(status.error)}</p>` : ""}</section>
-    <section class="panel"><h2>Imports</h2>${imports.length ? `<ul class="log-list">${imports.map((item) => `<li><strong>${escape(item.name || "PDF")}</strong> · ${escape(item.state || "Queued")}${item.error ? `<p class="error small">${escape(item.error)}</p>` : ""}</li>`).join("")}</ul>` : '<p class="muted">No import activity yet.</p>'}</section>
+    <section class="panel"><h2>Imports</h2>${imports.length ? `<ul class="log-list">${imports.join("")}</ul>` : '<p class="muted">No import activity yet.</p>'}</section>
     ${warnings.length ? `<section class="panel"><h2>Warnings</h2><ul class="log-list">${warnings.map((item) => `<li>${escape(typeof item === "string" ? item : item.message || display(item))}</li>`).join("")}</ul></section>` : ""}</div>`;
   target.querySelector("[data-refresh]").addEventListener("click", () => refresh().catch(report));
+  for (const button of target.querySelectorAll("[data-import-pdf]")) {
+    button.addEventListener("click", () => openImportedPdf(button.dataset.importPaper, button.dataset.importPdf).catch(report));
+  }
 }
 
 export function renderConflicts(conflicts, target, refresh) {
@@ -133,6 +141,11 @@ export function renderConflicts(conflicts, target, refresh) {
   }
 }
 
+function readerSettingOptions(id, selected) {
+  return Array.from(byId(id).options, ({ value, text }) =>
+    `<option value="${escape(value)}"${value === selected ? " selected" : ""}>${escape(text)}</option>`).join("");
+}
+
 export function renderSettings(settings, target, update, reloadLibrary) {
   const styles = Object.entries(settings.citation_styles || {}).map(([id, label]) =>
     `<option value="${escape(id)}" ${settings.citation_style === id ? "selected" : ""}>${escape(label)}</option>`).join("");
@@ -145,6 +158,12 @@ export function renderSettings(settings, target, update, reloadLibrary) {
         ${field("BibTeX exports", "bibtex", settings.bibtex)}
         <label>PDF path template<span class="setting-hint">Use fields such as {year}, {firstAuthor}, and {title}.</span><input name="template" value="${escape(settings.template || "{year}/{firstAuthor}/{title}.pdf")}" required></label>
         <label><input type="checkbox" name="recycle_inbox" ${settings.recycle_inbox ? "checked" : ""}> Recycle inbox files after verified synchronization</label>
+      </div></section>
+      <section class="panel"><h2>PDF viewing</h2><div class="form-grid">
+        <p class="wide setting-hint">New PDF tabs use this layout. A PDF with a saved position keeps its page and zoom.</p>
+        <label>Default page layout<select name="pdf_default_layout">${readerSettingOptions("reader-layout-mode", settings.pdf_default_layout)}</select></label>
+        <label>Default zoom<select name="pdf_default_zoom_mode">${readerSettingOptions("reader-zoom-mode", settings.pdf_default_zoom_mode)}</select></label>
+        ${field("Fixed zoom (%)", "pdf_default_zoom_percent", settings.pdf_default_zoom_percent ?? "100", 'type="number" min="50" max="250" step="1" required')}
       </div></section>
       <section class="panel"><h2>Reading and citations</h2><div class="form-grid">
         <label class="wide"><span><input type="checkbox" name="auto_mark_read" ${settings.auto_mark_read ? "checked" : ""}> Automatically mark papers as read</span></label>
@@ -164,7 +183,16 @@ export function renderSettings(settings, target, update, reloadLibrary) {
     <section class="panel settings-extra"><h2>Organize managed files</h2><p class="muted">Preview where the saved template would move existing managed PDFs.</p><div class="button-row start"><button type="button" class="button secondary" data-organize>Preview moves</button></div></section>
     <section class="panel"><h2>Migrate from Mendeley</h2><p class="muted">Import your existing metadata, collections, and matched local PDFs once.</p><div class="button-row start"><button type="button" class="button secondary" data-migrate>Open migration</button></div></section>
     </div>`;
-  listenForm(target.querySelector("#settings-form"), async (data) => {
+  const form = target.querySelector("#settings-form");
+  const zoomMode = form.elements.namedItem("pdf_default_zoom_mode");
+  const zoomPercent = form.elements.namedItem("pdf_default_zoom_percent");
+  function showFixedZoom() {
+    zoomPercent.disabled = zoomMode.value !== "fixed";
+    zoomPercent.closest("label").hidden = zoomPercent.disabled;
+  }
+  zoomMode.addEventListener("change", showFixedZoom);
+  showFixedZoom();
+  listenForm(form, async (data) => {
     const body = Object.fromEntries([...data].filter(([key, value]) => key !== "webdav_password" || value !== "").map(([key, value]) => [key, String(value).trim()]));
     body.recycle_inbox = data.has("recycle_inbox");
     body.auto_mark_read = data.has("auto_mark_read");

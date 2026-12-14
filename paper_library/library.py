@@ -43,6 +43,7 @@ DEFAULT_SETTINGS = {
     "template": DEFAULT_TEMPLATE, "ocr_languages": "eng", "citation_style": "apa",
     "shortcut": "Ctrl+Shift+Y", "webdav_url": "", "webdav_username": "", "recycle_inbox": False,
     "auto_mark_read": False,
+    "pdf_default_layout": "single", "pdf_default_zoom_mode": "fixed", "pdf_default_zoom_percent": "100",
 }
 WINDOWS_NAMES = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
 TOKEN = re.compile(r"\{([A-Za-z]+)\}")
@@ -386,6 +387,13 @@ class Library:
             raise ValueError("OCR languages use Tesseract codes, for example eng+ces")
         if settings["citation_style"] not in CITATION_STYLES:
             raise ValueError("Unknown citation style")
+        if settings["pdf_default_layout"] not in {"single", "continuous", "two-page"}:
+            raise ValueError("Choose a supported default PDF page layout")
+        if settings["pdf_default_zoom_mode"] not in {"fixed", "fit-width", "fit-page"}:
+            raise ValueError("Choose a supported default PDF zoom mode")
+        zoom_percent = settings["pdf_default_zoom_percent"]
+        if not re.fullmatch(r"[0-9]{2,3}", zoom_percent) or not 50 <= int(zoom_percent) <= 250:
+            raise ValueError("Fixed PDF zoom must be a whole percentage from 50 to 250")
         for path in roots.values():
             path.mkdir(parents=True, exist_ok=True)
         for key in roots.keys() & updates.keys():

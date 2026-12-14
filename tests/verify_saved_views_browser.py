@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
@@ -25,6 +26,9 @@ PDF_TEXT = {
 EARLIER = "Earlier synthetic paper with a known addition date"
 OLDER = "Synthetic paper outside Recently Added"
 UNKNOWN = "Legacy synthetic paper with an unknown addition date"
+OLDER_PDF = "Older diamond optics paper"
+OLDER_PDF_TEXT = "The original diamond optics paper remains available."
+DUPLICATE_FILENAME = "diamond-optics-copy.pdf"
 PARENT = "Optical experiments"
 CHILD = "Instrument calibrations"
 TITLES = "#article-list tbody .col-title button"
@@ -78,8 +82,25 @@ def check_unsorted(page, client, record, child_id):
     row_for(page, FIRST_PDF).locator(".paper-link").click()
     page.locator("#article-detail").get_by_role("button", name="Collections", exact=True).click()
     dialog = page.get_by_role("dialog", name="Paper collections")
-    expect(dialog.get_by_label(PARENT, exact=True)).not_to_be_checked()
-    dialog.get_by_label(CHILD, exact=True).check()
+    parent = dialog.get_by_label(PARENT, exact=True)
+    child = dialog.get_by_label(CHILD, exact=True)
+    collapse = dialog.get_by_role("button", name=f"Collapse {PARENT}", exact=True)
+    expand = dialog.get_by_role("button", name=f"Expand {PARENT}", exact=True)
+    tree = dialog.locator(".membership-tree").first
+    branch = tree.locator(":scope > li").filter(has=page.get_by_role("button", name=f"Collapse {PARENT}", exact=True))
+    expect(branch.locator(":scope > .membership-tree").get_by_label(CHILD, exact=True)).to_be_visible()
+
+    expect(parent).not_to_be_checked()
+    collapse.press("Enter")
+    expect(expand).to_be_focused()
+    expect(child).to_be_hidden()
+    expand.press("Space")
+    expect(child).to_be_visible()
+    child.check()
+    expect(parent).not_to_be_checked()
+    collapse.click()
+    expect(child).to_be_hidden()
+    expect(child).to_be_checked()
     dialog.get_by_role("button", name="Save memberships").click()
     expect(page.locator("#toast")).to_have_text("Collection memberships saved.")
     expect(row_for(page, FIRST_PDF)).to_have_count(0)
@@ -131,6 +152,36 @@ def check_recently_read(page, client, records):
         expect(row.locator("[data-paper-state=read]")).to_have_attribute("aria-pressed", "false")
 
 
+def check_duplicate_import(page, client, root, library):
+    source = root / "diamond-optics.pdf"
+    write_text_pdf(source, OLDER_PDF, [[(1000, OLDER_PDF_TEXT)]])
+    imported = import_paper(client, source)
+    article_path = f"{API}/articles/{imported['id']}"
+    old_date = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    library.store.commit([operation("article", imported["id"], "added_at", old_date)])
+    original_added = client.get(article_path).raise_for_status().json()["added_at"]
+
+    duplicate = Path(library.settings()["inbox"]) / DUPLICATE_FILENAME
+    duplicate.write_bytes(source.read_bytes())
+    ticks = iter([1, 4])
+    with patch("paper_library.library.time", SimpleNamespace(monotonic=lambda: next(ticks))):
+        library.watch()
+        library.watch()
+    job = library.store.records("jobs")[str(duplicate)]
+    assert job["state"] == "imported" and job["commit"] is None
+    assert job["id"] == imported["id"] and job["attachment"] == imported["attachment"]
+
+    page.get_by_role("button", name="Activity", exact=True).click()
+    activity = page.get_by_role("listitem").filter(has_text=DUPLICATE_FILENAME)
+    expect(activity).to_contain_text("Already in library")
+    activity.get_by_role("button", name="Open PDF", exact=True).click()
+    expect(page.locator("#reader-title")).to_have_text(OLDER_PDF)
+    expect(page.locator("#paper-page")).to_contain_text(OLDER_PDF_TEXT)
+    assert client.get(article_path).raise_for_status().json()["added_at"] == original_added
+    page.locator("#reader-close").click()
+    check_recently_added(page)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_browser_options(parser)
@@ -155,8 +206,12 @@ def main():
                     check_favorites(page)
                     check_unsorted(page, client, records[FIRST_PDF], child)
                     check_recently_read(page, client, records)
+                    check_duplicate_import(page, client, root, library)
                 name = args.browser_executable.name if args.browser_executable else args.channel
-                print(f"{name} {browser.version} passed Favorites, Recently Added, Recently Read, and nested Unsorted membership checks.")
+                print(
+                    f"{name} {browser.version} passed Favorites, Recently Added, Recently Read, "
+                    "nested Unsorted membership, and duplicate inbox checks."
+                )
             finally:
                 browser.close()
 

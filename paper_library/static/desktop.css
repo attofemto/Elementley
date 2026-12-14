@@ -146,6 +146,20 @@ h2 { letter-spacing: -.015em; }
 .tree-toggle:hover { background: var(--soft); }
 .folder-icon { position: relative; display: inline-block; flex: 0 0 13px; height: 9px; border: 1px solid #7189ae; background: #d9e5f7; border-radius: 1px; }
 .folder-icon::before { content: ""; position: absolute; left: 0; top: -3px; width: 6px; height: 3px; border: 1px solid #7189ae; border-bottom: 0; background: #d9e5f7; }
+.collection-row.paper-drop-target .nav-button { background: #d9e6fc; box-shadow: inset 0 0 0 1px var(--accent); }
+.membership-scroll {
+  max-height: min(460px, 56dvh); overflow: auto; padding: 5px;
+  border: 1px solid var(--line); border-radius: 4px;
+}
+.membership-tree { list-style: none; margin: 0; padding: 0; }
+.membership-tree .membership-tree { padding-inline-start: 16px; }
+.membership-row { display: flex; align-items: center; gap: 5px; min-height: 28px; }
+.membership-row label {
+  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0;
+  padding: 3px 4px; cursor: pointer;
+}
+.membership-row input { flex: none; margin: 0; }
+.membership-row .collection-name { min-width: 0; overflow-wrap: anywhere; }
 .facet-pane { margin-top: 9px; padding: 7px 4px; border-top: 1px solid var(--line); min-height: 0; }
 .facet-pane summary { padding: 0 3px; color: #445775; font-weight: 680; cursor: pointer; }
 .facet-pane select, .facet-pane input {

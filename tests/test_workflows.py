@@ -86,6 +86,33 @@ def test_import_collect_annotate_search_and_export(tmp_path):
         assert not local_pdfs[0].exists()
 
 
+def test_author_filter_requires_all_name_terms_on_one_paper(tmp_path):
+    app = create_app(tmp_path / "device", run_worker=False)
+    with closing(app.state.library.store.db), TestClient(app) as client:
+        records = (
+            ("Coauthored study", ["Franco, Ana", "Chen, Kai"]),
+            ("Chen methods reviewed by Franco", ["Franco, Ana"]),
+            ("Single-author study", ["Chen, Kai"]),
+        )
+        coauthored, franco, chen = [
+            client.post(API + "/articles", headers=WRITE, json={"metadata": {"title": title, "authors": authors}})
+            .raise_for_status().json()["id"]
+            for title, authors in records
+        ]
+
+        def results(**params):
+            rows = client.get(API + "/library", params=params).raise_for_status().json()["articles"]
+            return {row["id"] for row in rows}
+
+        assert results(author="franco") == {coauthored, franco}
+        assert results(author="chen") == {coauthored, chen}
+        assert results(author="franco chen") == {coauthored}
+        assert results(author=" CHEN  franco ") == {coauthored}
+        assert results(author="ana franco") == {coauthored, franco}
+        assert results(author="franco chen", facet_author="Franco, Ana") == {coauthored}
+        assert results(query="franco chen") == {coauthored, franco}
+
+
 def test_detach_restore_and_reimport_preserve_file_annotations_and_paper(tmp_path):
     app = create_app(tmp_path / "device", run_worker=False)
     library = app.state.library
@@ -616,6 +643,25 @@ def test_settings_and_writes_are_local(tmp_path):
                            json={"name": "Invalid"}).status_code == 403
         assert client.patch(API + "/settings", headers=WRITE, json={"template": "../{title}.pdf"}).status_code == 400
         assert client.get(API + "/settings").json()["webdav_password_set"] is False
+
+
+def test_default_pdf_view_settings_are_validated_and_saved(tmp_path):
+    app = create_app(tmp_path / "device", run_worker=False)
+    initial = {"pdf_default_layout": "single", "pdf_default_zoom_mode": "fixed", "pdf_default_zoom_percent": "100"}
+    with closing(app.state.library.store.db), TestClient(app) as client:
+        path = API + "/settings"
+        settings = client.get(path).raise_for_status().json()
+        assert {key: settings[key] for key in initial} == initial
+        defaults = {"pdf_default_layout": "two-page", "pdf_default_zoom_mode": "fit-page", "pdf_default_zoom_percent": "125"}
+        client.patch(path, headers=WRITE, json=defaults).raise_for_status()
+        for field, value in (
+            ("pdf_default_layout", "carousel"), ("pdf_default_zoom_mode", "auto"),
+            ("pdf_default_zoom_percent", "49"), ("pdf_default_zoom_percent", "251"),
+            ("pdf_default_zoom_percent", "125.5"),
+        ):
+            assert client.patch(path, headers=WRITE, json={field: value}).status_code == 400
+        stored = client.get(path).raise_for_status().json()
+        assert {key: stored[key] for key in initial} == defaults
 
 
 def test_settings_accept_password_protected_share_links_without_a_username(tmp_path, monkeypatch):

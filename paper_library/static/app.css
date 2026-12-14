@@ -137,6 +137,15 @@ label textarea { min-height: 95px; resize: vertical; }
 .reader-tools-content { display: flex; flex-direction: column; gap: 8px; height: 100%; min-width: 0; overflow: auto; padding: 8px; }
 .reader-tools-content > * { flex-shrink: 0; min-width: 0; }
 .reader-tools-content .button { max-width: 100%; white-space: normal; }
+.reader-icon-definitions { position: absolute; }
+.reader-tool-icon {
+  display: block; flex: none; width: 15px; height: 15px;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.reader-layout-label { display: flex; align-items: center; gap: 6px; }
+.reader-tools-content > .button,
+.reader-annotation-tools > .button,
+.reader-file-tools > .button { justify-content: flex-start; text-align: left; }
 .reader-file-tools, .reader-annotation-tools { display: grid; gap: 5px; }
 .reader-body .reader-panel-resize { position: absolute; z-index: 2; inset-block: 0; }
 .reader-tools .reader-panel-resize { right: -5px; }

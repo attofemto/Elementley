@@ -6,10 +6,10 @@
   <meta name="color-scheme" content="light">
   <title>Elementley</title>
   <link rel="icon" href="/static/favicon.ico?v=ece21830657c" type="image/x-icon" sizes="16x16 20x20 24x24 28x28 32x32 40x40 48x48 64x64 96x96 128x128 256x256">
-  <link rel="stylesheet" href="/static/app.css?v=eb388631420b">
+  <link rel="stylesheet" href="/static/app.css?v=0048647a5f0b">
   <link rel="stylesheet" href="/static/reader-layouts.css?v=fffe72d229c1">
-  <link rel="stylesheet" href="/static/desktop.css?v=c9edf4e6aada">
-  <script type="module" src="/static/app.js?v=f8120b75fd35"></script>
+  <link rel="stylesheet" href="/static/desktop.css?v=188d54ccfb9c">
+  <script type="module" src="/static/app.js?v=2f53fe776bb5"></script>
 </head>
 <body>
   <header class="topbar">
@@ -132,18 +132,40 @@
     </header>
     <div class="reader-body" id="reader-body">
       <aside class="reader-tools" id="reader-tools-panel" aria-label="PDF tools">
+        <svg class="reader-icon-definitions" width="0" height="0" aria-hidden="true" focusable="false">
+          <symbol id="reader-icon-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+          <symbol id="reader-icon-forward" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+          <symbol id="reader-icon-previous" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+          <symbol id="reader-icon-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+          <symbol id="reader-icon-layout" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M13 5v14"/></symbol>
+          <symbol id="reader-icon-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+          <symbol id="reader-icon-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
+          <symbol id="reader-icon-rotate-left" viewBox="0 0 24 24"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 6"/></symbol>
+          <symbol id="reader-icon-rotate-right" viewBox="0 0 24 24"><path d="M20 5v6h-6m6 0a8 8 0 1 0-2 6"/></symbol>
+          <symbol id="reader-icon-pan" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-13 4l-3-4a1.5 1.5 0 0 1 2.4-1.8L8 14"/></symbol>
+          <symbol id="reader-icon-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+          <symbol id="reader-icon-compress" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/></symbol>
+          <symbol id="reader-icon-find" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 4.7 4.7"/></symbol>
+          <symbol id="reader-icon-highlight" viewBox="0 0 24 24"><path d="m6 12 8.5-8.5a1.4 1.4 0 0 1 2 0l4 4a1.4 1.4 0 0 1 0 2L12 18l-3-1-3 3H3v-3l3-3v-2Zm0 0 6 6M3 22h10"/></symbol>
+          <symbol id="reader-icon-area" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2"/><path d="m10 14 4-4m-5 5h4m2-2V9"/></symbol>
+          <symbol id="reader-icon-note" viewBox="0 0 24 24"><path d="M20 14V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h9l6-6Zm-6 6v-5a1 1 0 0 1 1-1h5M8 9h8m-8 4h3"/></symbol>
+          <symbol id="reader-icon-citation" viewBox="0 0 24 24"><path d="M8 5H6a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7a2 2 0 0 0-2-2h-2"/><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M9 16v-4h2m2 4v-4h2"/></symbol>
+          <symbol id="reader-icon-copy-as" viewBox="0 0 24 24"><rect x="8" y="7" width="12" height="14" rx="2"/><path d="M5 16a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h9m-4 9h6m-6 4h4"/></symbol>
+          <symbol id="reader-icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5m3 5v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4"/></symbol>
+          <symbol id="reader-icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+        </svg>
         <div class="reader-tools-content">
           <div class="reader-control-group" role="group" aria-label="PDF history">
-            <button type="button" class="icon-button" id="reader-back" title="Back in PDF" aria-label="Back in PDF" disabled>←</button>
-            <button type="button" class="icon-button" id="reader-forward" title="Forward in PDF" aria-label="Forward in PDF" disabled>→</button>
+            <button type="button" class="icon-button" id="reader-back" title="Back in PDF" aria-label="Back in PDF" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-back"></use></svg></button>
+            <button type="button" class="icon-button" id="reader-forward" title="Forward in PDF" aria-label="Forward in PDF" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-forward"></use></svg></button>
           </div>
           <div class="reader-control-group" aria-label="Page navigation">
-            <button type="button" class="icon-button" id="reader-previous" title="Previous page" aria-label="Previous page">‹</button>
+            <button type="button" class="icon-button" id="reader-previous" title="Previous page" aria-label="Previous page"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-previous"></use></svg></button>
             <label class="sr-only" for="reader-page">Page number</label><input id="reader-page" type="number" min="1" value="1">
             <span id="reader-page-count"></span>
-            <button type="button" class="icon-button" id="reader-next" title="Next page" aria-label="Next page">›</button>
+            <button type="button" class="icon-button" id="reader-next" title="Next page" aria-label="Next page"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-next"></use></svg></button>
           </div>
-          <label class="reader-layout-control">Page layout
+          <label class="reader-layout-control"><span class="reader-layout-label"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-layout"></use></svg><span>Page layout</span></span>
             <select id="reader-layout-mode">
               <option value="single">Single page</option>
               <option value="continuous">Continuous scrolling</option>
@@ -151,9 +173,9 @@
             </select>
           </label>
           <div class="reader-control-group" aria-label="Zoom">
-            <button type="button" class="icon-button" id="reader-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+            <button type="button" class="icon-button" id="reader-zoom-out" aria-label="Zoom out" title="Zoom out"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-minus"></use></svg></button>
             <output id="reader-zoom" aria-live="polite">100%</output>
-            <button type="button" class="icon-button" id="reader-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+            <button type="button" class="icon-button" id="reader-zoom-in" aria-label="Zoom in" title="Zoom in"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-plus"></use></svg></button>
             <select id="reader-zoom-mode" aria-label="PDF zoom mode">
               <option value="fixed">Fixed zoom</option>
               <option value="fit-width">Fit width</option>
@@ -161,36 +183,36 @@
             </select>
           </div>
           <div class="reader-control-group" role="group" aria-label="PDF rotation">
-            <button type="button" class="icon-button" id="reader-rotate-left" aria-label="Rotate counterclockwise" title="Rotate counterclockwise" disabled>↶</button>
-            <button type="button" class="icon-button" id="reader-rotate-right" aria-label="Rotate clockwise" title="Rotate clockwise" disabled>↷</button>
+            <button type="button" class="icon-button" id="reader-rotate-left" aria-label="Rotate counterclockwise" title="Rotate counterclockwise" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-rotate-left"></use></svg></button>
+            <button type="button" class="icon-button" id="reader-rotate-right" aria-label="Rotate clockwise" title="Rotate clockwise" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-rotate-right"></use></svg></button>
           </div>
           <div class="reader-control-group" role="group" aria-label="Reader view">
-            <button type="button" class="button secondary" id="reader-pan" aria-pressed="false" disabled>Pan</button>
-            <button type="button" class="button secondary" id="reader-fullscreen">Full screen</button>
+            <button type="button" class="button secondary" id="reader-pan" aria-pressed="false" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-pan"></use></svg><span>Pan</span></button>
+            <button type="button" class="button secondary" id="reader-fullscreen"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-expand"></use></svg><span>Full screen</span></button>
           </div>
-          <button type="button" class="button secondary" id="reader-find-toggle" aria-label="Find in PDF" aria-controls="reader-find" aria-expanded="false" title="Find in PDF (Ctrl+F)" disabled>Find</button>
+          <button type="button" class="button secondary" id="reader-find-toggle" aria-label="Find in PDF" aria-controls="reader-find" aria-expanded="false" title="Find in PDF (Ctrl+F)" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-find"></use></svg><span>Find</span></button>
           <div class="reader-control-group reader-annotation-tools" role="group" aria-label="Add annotations">
             <label class="annotation-color-field" title="Annotation color">
               <span class="sr-only">Annotation color</span><span class="annotation-color-swatch" aria-hidden="true"></span>
               <select id="reader-annotation-color"></select>
             </label>
-            <button type="button" class="button secondary" id="reader-highlight">Highlight selection</button>
-            <button type="button" class="button secondary" id="reader-area" aria-pressed="false">Area highlight</button>
-            <button type="button" class="button secondary" id="reader-note" aria-pressed="false">Add note</button>
+            <button type="button" class="button secondary" id="reader-highlight"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-highlight"></use></svg><span>Highlight selection</span></button>
+            <button type="button" class="button secondary" id="reader-area" aria-pressed="false"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-area"></use></svg><span>Area highlight</span></button>
+            <button type="button" class="button secondary" id="reader-note" aria-pressed="false"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-note"></use></svg><span>Add note</span></button>
             <span class="muted small" id="reader-layout-annotation-help" hidden>Switch to Single page to add annotations.</span>
           </div>
           <div id="reader-find" class="reader-find" role="search" aria-label="Find in PDF" hidden>
             <input id="reader-find-query" type="search" aria-label="Find text in PDF" placeholder="Find in PDF" autocomplete="off" spellcheck="false">
-            <button type="button" class="icon-button" id="reader-find-previous" aria-label="Previous match" title="Previous match (Ctrl+Shift+G)" disabled>‹</button>
-            <button type="button" class="icon-button" id="reader-find-next" aria-label="Next match" title="Next match (Ctrl+G)" disabled>›</button>
+            <button type="button" class="icon-button" id="reader-find-previous" aria-label="Previous match" title="Previous match (Ctrl+Shift+G)" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-previous"></use></svg></button>
+            <button type="button" class="icon-button" id="reader-find-next" aria-label="Next match" title="Next match (Ctrl+G)" disabled><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-next"></use></svg></button>
             <output id="reader-find-status" role="status" aria-live="polite"></output>
-            <button type="button" class="icon-button" id="reader-find-close" aria-label="Close Find" title="Close Find (Esc)">×</button>
+            <button type="button" class="icon-button" id="reader-find-close" aria-label="Close Find" title="Close Find (Esc)"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-close"></use></svg></button>
             <p id="reader-find-context" class="reader-find-context"></p>
           </div>
           <div class="reader-file-tools">
-            <button type="button" class="button secondary" id="reader-citation">Copy citation</button>
-            <button type="button" class="button secondary" id="reader-copy-as" aria-haspopup="dialog">Copy as</button>
-            <a class="button secondary" id="reader-download" download>Download PDF</a>
+            <button type="button" class="button secondary" id="reader-citation"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-citation"></use></svg><span>Copy citation</span></button>
+            <button type="button" class="button secondary" id="reader-copy-as" aria-haspopup="dialog"><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-copy-as"></use></svg><span>Copy as</span></button>
+            <a class="button secondary" id="reader-download" download><svg class="reader-tool-icon" aria-hidden="true" focusable="false"><use href="#reader-icon-download"></use></svg><span>Download PDF</span></a>
           </div>
         </div>
         <div class="panel-resize-handle reader-panel-resize" id="reader-tools-resize" role="separator" aria-label="Resize PDF tools" tabindex="0" aria-orientation="vertical" aria-controls="reader-tools-panel"></div>

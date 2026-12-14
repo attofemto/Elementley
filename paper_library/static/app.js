@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
-import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=8a3bea13dd87";
-import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=f56725d32f80";
+import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=36ea0eb7b3b0";
+import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=adb454f7e53c";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";
@@ -42,6 +42,9 @@ const paperRows = new Map();
 let libraryPaintPending = false;
 let importRunning = false;
 let trashChanging = false;
+const paperDragType = "application/x-elementley-papers";
+let draggedPaperIds = [];
+let paperDropRow = null;
 
 function display(value, fallback = "") {
   return Array.isArray(value) ? value.join(", ") || fallback : value === null || value === "" || value === undefined
@@ -70,6 +73,14 @@ function paperTime(value) {
 function openMainPdf(article) {
   const attachment = mainPdf(article);
   if (attachment) showReader(article, attachment).catch(report);
+}
+
+async function openImportedPdf(articleId, attachmentId) {
+  const article = await api(`/articles/${routeId(articleId)}`);
+  if (state.view !== "activity") return;
+  const attachment = article.attachments.find((file) => file.id === attachmentId && isPdf(file));
+  if (!attachment) throw new Error("This PDF is no longer attached to the paper.");
+  await showReader(article, attachment);
 }
 
 function trashConflicts(status) {
@@ -105,7 +116,7 @@ function updateStatus(status, articles = []) {
   byId("sync-label").textContent = label;
   byId("conflict-count").textContent = state.status.conflicts?.length || "";
   if (state.status.review_count !== undefined) byId("review-count").textContent = state.status.review_count || "";
-  if (state.view === "activity") renderActivity(state.status, byId("aux-view"), refreshStatus);
+  if (state.view === "activity") renderActivity(state.status, byId("aux-view"), refreshStatus, openImportedPdf);
 }
 
 async function checkStatus() {
@@ -219,10 +230,7 @@ function libraryTitle() {
 
 function libraryOrder() { return recentOrders.get(state.view) ?? state.order; }
 
-function renderCollectionTree() {
-  const root = byId("collection-tree");
-  const entries = [];
-  const seen = new Set();
+function collectionChildren() {
   const ids = new Set(state.collections.map((item) => item.id));
   const children = new Map();
   for (const collection of state.collections) {
@@ -230,29 +238,35 @@ function renderCollectionTree() {
     if (!children.has(parent)) children.set(parent, []);
     children.get(parent).push(collection);
   }
-  byId("collapse-collections").disabled = !state.collections.some((item) => children.has(item.id));
   for (const group of children.values()) group.sort((a, b) => display(a.name).localeCompare(display(b.name)));
-  function entry(item, depth) {
-    if (seen.has(item.id)) return;
+  return children;
+}
+
+function renderCollectionBranches(children, collapsed, renderEntry) {
+  const seen = new Set();
+  function visit(item, depth, visible) {
+    if (seen.has(item.id)) return "";
     seen.add(item.id);
-    const name = display(item.name, "Unnamed collection");
-    const active = state.collection === item.id;
     const subfolders = children.get(item.id) || [];
-    const expanded = !state.collapsedCollections.has(item.id);
-    entries.push(`<div class="collection-row" style="--depth:${Math.min(depth, 9)}">
-      ${subfolders.length ? `<button type="button" class="tree-toggle" data-toggle-collection="${escape(item.id)}" aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} ${escape(name)}">${expanded ? "▾" : "▸"}</button>` : '<span class="tree-spacer"></span>'}
-      <button type="button" class="nav-button${active ? " active" : ""}" data-collection="${escape(item.id)}" aria-current="${active ? "page" : "false"}">${collectionIcon(item.icon) || '<span class="folder-icon" aria-hidden="true"></span>'}<span class="collection-name" title="${escape(name)}">${escape(name)}</span></button></div>`);
-    if (expanded) for (const child of subfolders) entry(child, depth + 1);
-    else for (const child of subfolders) markHidden(child);
+    const expanded = !collapsed?.has(item.id);
+    const descendants = subfolders.map((child) => visit(child, depth + 1, visible && expanded)).join("");
+    return visible ? renderEntry(item, depth, subfolders.length > 0, expanded, descendants) : "";
   }
-  function markHidden(item) {
-    if (seen.has(item.id)) return;
-    seen.add(item.id);
-    for (const child of children.get(item.id) || []) markHidden(child);
-  }
-  for (const item of children.get(null) || []) entry(item, 0);
-  for (const item of state.collections) entry(item, 0);
-  root.innerHTML = entries.join("");
+  const roots = children.get(null) || [];
+  return [...roots, ...state.collections].map((item) => visit(item, 0, true)).join("");
+}
+
+function renderCollectionTree() {
+  const children = collectionChildren();
+  byId("collapse-collections").disabled = !state.collections.some((item) => children.has(item.id));
+  byId("collection-tree").innerHTML = renderCollectionBranches(children, state.collapsedCollections,
+    (item, depth, hasChildren, expanded, descendants) => {
+      const name = display(item.name, "Unnamed collection");
+      const active = state.collection === item.id;
+      return `<div class="collection-row" style="--depth:${Math.min(depth, 9)}">
+      ${hasChildren ? `<button type="button" class="tree-toggle" data-toggle-collection="${escape(item.id)}" aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} ${escape(name)}">${expanded ? "▾" : "▸"}</button>` : '<span class="tree-spacer"></span>'}
+      <button type="button" class="nav-button${active ? " active" : ""}" data-collection="${escape(item.id)}" aria-current="${active ? "page" : "false"}">${collectionIcon(item.icon) || '<span class="folder-icon" aria-hidden="true"></span>'}<span class="collection-name" title="${escape(name)}">${escape(name)}</span></button></div>${descendants}`;
+    });
 }
 
 function orderedArticles() {
@@ -402,7 +416,7 @@ function renderLibrary() {
       const snippet = article.snippets?.[0];
       const current = state.current === article.id;
       const stamp = paperTime(article[timeKey]);
-      return `<tr data-article="${escape(article.id)}" data-current="${current}" aria-selected="${state.selected.has(article.id)}">
+      return `<tr data-article="${escape(article.id)}" data-current="${current}" aria-selected="${state.selected.has(article.id)}"${articleReadOnly(article) ? "" : ' draggable="true"'}>
         <td class="col-favorite">${paperStateButton(article, "favorite", current)}</td>
         <td class="col-read">${paperStateButton(article, "read", current)}</td>
         <td class="col-format">${paperFiles(article)}</td>
@@ -1256,7 +1270,32 @@ function articleCollections(article) {
     if (state.collections.length) articleCollections(article);
   });
   const membership = new Set((article.collection_ids || article.collections || []).map((item) => typeof item === "object" ? item.id : item));
-  const form = dialog("Paper collections", `<form class="stack">${state.collections.map((item) => `<label><input name="collection" type="checkbox" value="${escape(item.id)}" ${membership.has(item.id) ? "checked" : ""}${item.locked ? " disabled" : ""}> ${escape(item.name)}</label>`).join("")}${actions("Save memberships")}</form>`).querySelector("form");
+  const branches = renderCollectionBranches(collectionChildren(), null, (item, _depth, hasChildren, _expanded, descendants) => {
+    const id = escape(item.id);
+    const name = escape(display(item.name, "Unnamed collection"));
+    const group = `membership-children-${id}`;
+    const toggle = hasChildren
+      ? `<button type="button" class="tree-toggle" data-membership-toggle="${name}" aria-expanded="true" aria-controls="${group}" aria-label="Collapse ${name}">▾</button>`
+      : '<span class="tree-spacer"></span>';
+    return `<li><div class="membership-row">${toggle}
+      <label><input name="collection" type="checkbox" value="${id}"${membership.has(item.id) ? " checked" : ""}${item.locked ? " disabled" : ""}>
+      ${collectionIcon(item.icon) || '<span class="folder-icon" aria-hidden="true"></span>'}<span class="collection-name">${name}</span></label>
+    </div>${hasChildren ? `<ul class="membership-tree" id="${group}">${descendants}</ul>` : ""}</li>`;
+  });
+  const form = dialog("Paper collections", `<form class="stack">
+    <div class="membership-scroll"><ul class="membership-tree">${branches}</ul></div>
+    ${actions("Save memberships")}
+  </form>`).querySelector("form");
+  form.addEventListener("click", (event) => {
+    const toggle = event.target.closest("[data-membership-toggle]");
+    if (!toggle) return;
+    const group = byId(toggle.getAttribute("aria-controls"));
+    const expanded = group.hidden;
+    group.hidden = !expanded;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-label", `${expanded ? "Collapse" : "Expand"} ${toggle.dataset.membershipToggle}`);
+    toggle.textContent = expanded ? "▾" : "▸";
+  });
   listenForm(form, async (data) => {
     const selected = new Set(data.getAll("collection"));
     let updated;
@@ -1287,15 +1326,16 @@ function addSelectedToCollection(papers) {
     <label>Collection<select name="collection">${options}</select></label>
     ${actions("Add papers")}
   </form>`).querySelector("form");
-  listenForm(form, async (data) => {
-    const collection = routeId(String(data.get("collection")));
-    await api(`/collections/${collection}/members`, {
-      method: "PUT", body: { article_ids: papers.map((article) => article.id) },
-    });
-    closeDialog();
-    await loadLibrary();
-    toast("Collection updated.");
+  listenForm(form, (data) => addPapersToCollection(String(data.get("collection")), papers.map((article) => article.id), form));
+}
+
+async function addPapersToCollection(collection, articleIds, form = null) {
+  await api(`/collections/${routeId(collection)}/members`, {
+    method: "PUT", body: { article_ids: articleIds },
   });
+  if (form?.isConnected) closeDialog();
+  await loadLibrary();
+  toast("Collection updated.");
 }
 
 function addSelectedTags(papers) {
@@ -1643,7 +1683,59 @@ function collectionContextMenu(event) {
   showContextMenu(event, button, entries, "Collection actions");
 }
 
+function setPaperDropRow(row) {
+  if (paperDropRow === row) return;
+  paperDropRow?.classList.remove("paper-drop-target");
+  paperDropRow = row;
+  paperDropRow?.classList.add("paper-drop-target");
+}
+
+function paperCollectionTarget(event) {
+  if (!draggedPaperIds.length || !event.dataTransfer?.types.includes(paperDragType)) return null;
+  const row = event.target.closest(".collection-row");
+  const id = row?.querySelector("[data-collection]")?.dataset.collection;
+  return state.collections.some((item) => item.id === id && !item.locked) ? { row, id } : null;
+}
+
+function clearPaperDrag() {
+  draggedPaperIds = [];
+  setPaperDropRow(null);
+}
+
 const collectionTree = byId("collection-tree");
+collectionTree.addEventListener("dragover", (event) => {
+  const target = paperCollectionTarget(event);
+  setPaperDropRow(target?.row ?? null);
+  if (!target) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+collectionTree.addEventListener("dragleave", (event) => {
+  if (!paperDropRow?.contains(event.relatedTarget)) setPaperDropRow(null);
+});
+collectionTree.addEventListener("drop", (event) => {
+  const target = paperCollectionTarget(event);
+  if (!target) return;
+  event.preventDefault();
+  const articleIds = draggedPaperIds;
+  clearPaperDrag();
+  addPapersToCollection(target.id, articleIds).catch(report);
+});
+document.addEventListener("dragend", clearPaperDrag);
+byId("article-list").addEventListener("dragstart", (event) => {
+  clearPaperDrag();
+  const row = event.target.closest("[data-article]");
+  if (!row?.draggable || !event.dataTransfer) return;
+  const id = row.dataset.article;
+  const papers = state.selected.has(id) ? selectedPapers() : state.articles.filter((item) => item.id === id);
+  if (!papers.length || papers.some(articleReadOnly)) {
+    event.preventDefault();
+    return;
+  }
+  draggedPaperIds = papers.map((item) => item.id);
+  event.dataTransfer.setData(paperDragType, "1");
+  event.dataTransfer.effectAllowed = "copy";
+});
 collectionTree.addEventListener("contextmenu", collectionContextMenu);
 collectionTree.addEventListener("keydown", (event) => {
   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) collectionContextMenu(event);
@@ -1879,6 +1971,10 @@ connectReaderInspector(renderPaperInspector, () => {
 });
 connectReaderAutoRead(markReadAfterProgress);
 connectReaderHistory(rememberOpenedPdf);
+const settingsReady = api("/settings").then((settings) => { state.settings = settings; }).catch(() => {});
+connectReaderDefaults(async () => {
+  await settingsReady;
+  return state.settings;
+});
 openView().catch(report);
-api("/settings").then((settings) => { state.settings = settings; }).catch(() => {});
 window.setInterval(() => refreshStatus().catch(() => {}), 8000);

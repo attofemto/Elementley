@@ -1,4 +1,4 @@
-"""Verify PDF panning and full screen in a disposable browser library."""
+"""Verify PDF reader icons, panning, and full screen in a disposable browser library."""
 
 import argparse
 from io import BytesIO
@@ -21,6 +21,7 @@ PANE = "#reader-scroll"
 SHEET = "#paper-page"
 PAN = "#reader-pan"
 FULL_SCREEN = "#reader-fullscreen"
+TOOL_ICON = 'svg.reader-tool-icon[aria-hidden="true"]'
 
 
 def make_documents(root):
@@ -55,6 +56,25 @@ def drag_page(page, dx, dy):
     assert not page.evaluate("getSelection().toString()")
     page.mouse.move(x - dx / 2, y - dy / 2)
     assert scroll_offsets(page) == after
+
+
+def verify_reader_icons(page):
+    tools = page.get_by_role("complementary", name="PDF tools")
+    controls = (
+        (PAN, "Pan"),
+        (FULL_SCREEN, "Full screen"),
+        ("#reader-find-toggle", "Find in PDF"),
+        ("#reader-highlight", "Highlight selection"),
+        ("#reader-area", "Area highlight"),
+        ("#reader-note", "Add note"),
+        ("#reader-citation", "Copy citation"),
+        ("#reader-copy-as", "Copy as"),
+        ("#reader-download", "Download PDF"),
+    )
+    for selector, name in controls:
+        control = tools.locator(selector)
+        expect(control).to_have_accessible_name(name)
+        expect(control.locator(TOOL_ICON)).to_be_visible()
 
 
 def verify_pan(page):
@@ -99,6 +119,9 @@ def verify_pan(page):
 def expect_full_screen(page, active):
     button = page.locator(FULL_SCREEN)
     expect(button).to_have_accessible_name("Exit full screen" if active else "Full screen")
+    icon = button.locator(TOOL_ICON)
+    expect(icon).to_be_visible()
+    expect(icon.locator("use")).to_have_attribute("href", "#reader-icon-compress" if active else "#reader-icon-expand")
     if active:
         assert page.evaluate("document.fullscreenElement === document.documentElement")
     else:
@@ -186,12 +209,13 @@ def verify(root, channel, executable):
             with isolated_page(browser, url) as page:
                 page.set_viewport_size({"width": 1060, "height": 770})
                 open_paper(page, TITLE)
+                verify_reader_icons(page)
                 verify_pan(page)
                 assert client.get(attachment + "/pdf").raise_for_status().content == main.read_bytes()
                 verify_full_screen(page, client, attachment)
                 verify_shared_pan_and_readonly(page, client, locked, encrypted)
             name = executable.name if executable else channel
-            print(f"{name} {browser.version} passed shared pan, tool switching, read-only dragging, full screen, and PDF note save.")
+            print(f"{name} {browser.version} passed labeled tool icons, shared pan, tool switching, read-only dragging, full screen, and PDF note save.")
         finally:
             browser.close()
 

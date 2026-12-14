@@ -548,8 +548,9 @@ def create_app(root=None, *, run_worker=True):
             if view_ids is not None:
                 contents = view_ids if contents is None else contents & view_ids
             terms = query.casefold().split()
-            title, author, publication, year, doi, tag = (
-                value.casefold() for value in (title, author, publication, year, doi, tag)
+            author_terms = author.casefold().split()
+            title, publication, year, doi, tag = (
+                value.casefold() for value in (title, publication, year, doi, tag)
             )
             eligible = {}
             for row in articles:
@@ -564,14 +565,18 @@ def create_app(root=None, *, run_worker=True):
                 publication_names = (row.get("publication") or "", row.get("publication_short") or "")
                 if publication and not any(publication in name.casefold() for name in publication_names):
                     continue
-                filters = [(title, row.get("title")), (author, " ".join(row.get("authors") or [])),
-                           (year, row.get("year")),
+                filters = [(title, row.get("title")), (year, row.get("year")),
                            (doi, row.get("doi")), (tag, " ".join(row.get("tags") or []))]
                 if any(value not in str(field or "").casefold() for value, field in filters if value):
                     continue
+                authors = " ".join(row.get("authors") or [])
+                if author_terms:
+                    author_names = authors.casefold()
+                    if not all(term in author_names for term in author_terms):
+                        continue
                 if terms:
                     search_fields = [str(field) for _, field in filters if field]
-                    haystack = " ".join((*search_fields, *publication_names)).casefold()
+                    haystack = " ".join((authors, *search_fields, *publication_names)).casefold()
                     eligible[row["id"]] = all(term in haystack for term in terms)
                 else:
                     eligible[row["id"]] = True

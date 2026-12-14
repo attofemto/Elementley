@@ -1,4 +1,4 @@
-"""Verify range selection, collection filing and grouped citations in a disposable browser library."""
+"""Verify selection, collection filing, drag and drop, and grouped citations in a disposable browser library."""
 
 import argparse
 import re
@@ -181,6 +181,48 @@ def check_apa_copies(page, client, papers):
     expect_browser_clipboard(page, lambda: copy_as(page, "#toolbar-copy-as", "Formatted citations"), formatted)
 
 
+def check_drag_filing(page, client, papers, prior, target):
+    name = "Nested drop collection"
+    child = client.post(API + "/collections", json={"name": name, "parent_id": prior}).raise_for_status().json()["id"]
+    tree = page.locator("#collection-tree")
+    tree.get_by_role("button", name="Previous collection", exact=True).click()
+    page.locator("[data-view=library]").click()
+
+    def memberships(title):
+        paper = client.get(f"{API}/articles/{papers[title]['id']}").raise_for_status().json()
+        return set(paper["collection_ids"])
+
+    def drop(title, destination, collection):
+        path = f"{API}/collections/{collection}/members"
+        with page.expect_response(lambda response: response.request.method == "PUT" and path in response.url) as filed:
+            title_button(page, title).drag_to(tree.get_by_role("button", name=destination, exact=True))
+        assert filed.value.ok
+
+    title_button(page, ALPHA).click()
+    title_button(page, BRAVO).click(modifiers=["Control"])
+    expect(paper_row(page, ALPHA)).to_have_attribute("aria-selected", "true")
+    expect(paper_row(page, BRAVO)).to_have_attribute("aria-selected", "true")
+    drop(BRAVO, name, child)
+    assert memberships(ALPHA) == {prior, child}
+    assert memberships(BRAVO) == {target, child}
+    assert memberships(CHARLIE) == {prior, target}
+    assert memberships(DELTA) == {target}
+
+    title_button(page, ALPHA).click()
+    title_button(page, BRAVO).click(modifiers=["Control"])
+    expect(paper_row(page, DELTA)).to_have_attribute("aria-selected", "false")
+    drop(DELTA, "Previous collection", prior)
+    assert memberships(ALPHA) == {prior, child}
+    assert memberships(BRAVO) == {target, child}
+    assert memberships(DELTA) == {prior, target}
+
+    tree.get_by_role("button", name=name, exact=True).click()
+    expect(page.locator("#page-title")).to_have_text(name)
+    expect(page.locator("#article-list .paper-link")).to_have_count(2)
+    expect(title_button(page, ALPHA)).to_be_visible()
+    expect(title_button(page, BRAVO)).to_be_visible()
+
+
 def verify(root, channel, executable, latex_programs=None):
     with isolated_app(root / "library") as (url, client), sync_playwright() as playwright:
         papers, target, prior = seed(root, client)
@@ -257,8 +299,10 @@ def verify(root, channel, executable, latex_programs=None):
                 expect(title_button(page, BRAVO)).to_be_visible()
                 selected(page, DELTA)
                 check_apa_copies(page, client, papers)
+                check_drag_filing(page, client, papers, prior, target)
                 print(f"{executable.name if executable else channel} {browser.version} passed range and toggle selection, "
-                      "atomic collection filing, grouped IEEE and APA citations, BibTeX parity, and singular reader copies.")
+                      "collection filing by menu and drag and drop, grouped IEEE and APA citations, BibTeX parity, "
+                      "and singular reader copies.")
                 if latex_programs:
                     print("The clipboard LaTeX command and BibTeX compiled together with all three citations resolved.")
         finally:
