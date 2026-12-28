@@ -62,3 +62,5 @@ Use a fresh disposable emulator or disconnect from the synthetic library. Run th
 - Search for `franco` and open the PDF while the paper count is still growing. Editing should be disabled during the initial import.
 - Pause, relaunch and resume. Lock the screen for several seconds and verify that the count advances. Run `adb -e shell am force-stop io.elementley.mobile` mid-transfer. Reopen the app and check that the cached papers appear without entering credentials.
 - Remove the port forward for several seconds, then restore it. The app should show the interruption, keep partial results and eventually show 2,000 papers. Disconnect and verify that relaunching shows an empty sign-in form.
+
+To exercise a single large desktop import, repeat with `--papers 2000 --batch-size 1997 --keep-alive`. The server should log one GET for the large record. This mode keeps the connection open because some emulator port forwards truncate multi-megabyte responses when the test server closes the socket immediately after sending them.

@@ -144,6 +144,28 @@ public class DavTest {
         return response.setResponseCode(404);
     }
 
+    @Test public void largeDesktopImportIsReadOnceAndReopensWithoutNetwork() throws Exception {
+        String actor = "{\"actor\":\"" + ACTOR + "\",";
+        StringBuilder change = new StringBuilder("\"library\":\"" + LIBRARY + "\",\"ops\":[");
+        char[] abstractText = new char[2048];
+        Arrays.fill(abstractText, 'a');
+        for (int i = 0; i < 2000; i++) {
+            if (i > 0) change.append(',');
+            String key = String.format(Locale.ROOT, "%032x", i);
+            change.append("{\"entity\":\"article\",\"field\":\"title\",\"key\":\"").append(key)
+                    .append("\",\"value\":\"Paper ").append(i).append("\"},")
+                    .append("{\"entity\":\"article\",\"field\":\"abstract\",\"key\":\"").append(key)
+                    .append("\",\"value\":\"").append(abstractText).append("\"}");
+        }
+        change.append("],\"parents\":[],\"seq\":1}");
+        String id = hash(actor + change);
+        commits.put("00000000000000000001-" + id + ".json", actor + "\"id\":\"" + id + "\"," + change);
+        assertEquals(2000, dav.refresh(directory, null).papers.size());
+        assertEquals(2000, Dav.cached(directory).papers.size());
+        assertEquals(1, metadataRequests.get());
+        assertEquals(0, objectRequests.get());
+    }
+
     @Test public void metadataRefreshIsIncrementalAndDoesNotFetchPdfs() throws Exception {
         assertNull(Dav.libraryId(directory));
         assertTrue(Dav.cached(directory).papers.isEmpty());

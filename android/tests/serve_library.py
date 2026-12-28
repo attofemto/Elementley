@@ -250,6 +250,11 @@ class Fixture(BaseHTTPRequestHandler):
     def do_PROPFIND(self):
         if not self.authorized():
             return
+        # Drain the request before reading a subsequent request on a persistent connection.
+        size = self.headers.get("Content-Length", "0")
+        if not size.isdecimal() or int(size) > 65536:
+            return self.send_error(413)
+        self.rfile.read(int(size))
         folder = self.path.rstrip("/")
         if folder not in self.server.folders:
             self.send_error(404)
@@ -276,7 +281,10 @@ def main():
     parser.add_argument("--papers", type=int, default=3, help="Total papers, including the three reader examples")
     parser.add_argument("--batch-size", type=int, default=1, help="Synthetic papers per added change record")
     parser.add_argument("--delay", type=float, default=0, help="Seconds to delay each change download")
+    parser.add_argument("--keep-alive", action="store_true", help="Reuse HTTP connections for large records")
     args = parser.parse_args()
+    if args.keep_alive:
+        Fixture.protocol_version = "HTTP/1.1"
     if args.papers < 3 or args.batch_size < 1 or not math.isfinite(args.delay) or args.delay < 0:
         parser.error("Use at least three papers, a positive batch size and a nonnegative delay.")
     with TemporaryDirectory(prefix="elementley-mobile-") as directory:
