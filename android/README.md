@@ -18,6 +18,10 @@ Android draws the shared annotations over the original PDF. PDFBox supplies text
 
 Each local mark is saved as a durable, immutable change with the attachment ID, PDF hash and observed parent changes. A persisted Android job binds requests to an active Wi-Fi network. Android must identify Wi-Fi as the transport, including when a VPN is in use. The job checks the existing object with HEAD, stages the change, verifies its bytes and publishes it using MOVE with overwrite disabled. Retries reuse the change ID. The queue retains the edit until a verified remote record is present in the local catalog. The PDF download preference is independent of Wi-Fi-only annotation uploads. Manual catalog refreshes work on any network.
 
+### Collection icons
+
+The drawer and active collection label use the desktop collection’s synced icon. Missing, cleared or unknown icon IDs use the standard folder. The 14 Lucide icons are bundled as Android vector drawables with their license, so they also work offline. To refresh the bundled artwork after editing the desktop catalog, run `python android/collection_icons.py` from the repository root. Add `--check` to check for differences without writing files.
+
 ## Build
 
 Open this directory in Android Studio or use the Gradle wrapper. The build uses a JDK compatible with Gradle 9.3.1 and Android Gradle Plugin 9.0.1, Android SDK Platform 36 and Build Tools 36.0.0. It was tested with JDK 25 on Windows. Set `JAVA_HOME` and `ANDROID_HOME` to those installations. The initial build downloads the pinned build dependencies.
@@ -50,7 +54,7 @@ adb -e reverse tcp:19281 tcp:19281
 ```
 
 1. Connect to `http://127.0.0.1:19281/s/demo` with username blank and password `test`. Only the debug build permits HTTP for the loopback fixture. The release uses HTTPS.
-2. Check that the library shows three papers and the server logs zero PDF requests. Search for `franco chen` and check for one result. Clear search and select **Photonics** to see two papers, including the one in **Waveguides**.
+2. Check that the library shows three papers and the server logs zero PDF requests. Search for `franco chen` and check for one result. Clear search and open **Collections**. Check the atom beside **Photonics**, the microscope beside **Waveguides**, and the plain folder beside **Reading list**. Select **Photonics** and verify that the atom appears above the two results, including the paper in **Waveguides**.
 3. Open and close the supplementary PDF for **Mapping light in optical fibers**. Save its main PDF using the download icon. Check for one request per PDF in the server log.
 4. Run `adb -e reverse --remove tcp:19281` and `adb -e shell am force-stop io.elementley.mobile`. Launch Elementley again. Open the saved file in **Offline**, change pages and check the page 2 note. Refresh should report a connection error and preserve the catalog.
 5. Restore the port forward with `adb -e reverse tcp:19281 tcp:19281`. Run `adb -e shell svc wifi disable`. Select a phrase using **Highlight**, attach a comment and add a standalone comment. Confirm that the queue survives a restart and no changes upload over mobile data.

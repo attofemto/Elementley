@@ -153,7 +153,6 @@ final class CollectionDrawer {
             setMinimumHeight(host.dp(52));
             arrow.setFocusable(false);
             addView(arrow);
-            name.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0);
             name.setCompoundDrawablePadding(host.dp(8));
             addView(name, host.stretch());
             count.setPadding(host.dp(6), 0, host.dp(6), 0);
@@ -165,6 +164,7 @@ final class CollectionDrawer {
             setBackgroundColor(active ? Screen.LIGHT : Screen.PAPER);
             setPadding(host.dp(Math.min(5, item.depth) * 13), 0, 0, 0);
             name.setText(item.name);
+            name.setCompoundDrawablesRelativeWithIntrinsicBounds(CollectionIcons.drawable(item.icon), 0, 0, 0);
             name.setTextColor(active ? Screen.BLUE : Screen.INK);
             count.setText(String.valueOf(tree.count(item.id)));
             boolean closed = collapsed.contains(item.id);

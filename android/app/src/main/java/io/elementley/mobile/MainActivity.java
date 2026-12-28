@@ -289,7 +289,6 @@ public final class MainActivity extends Screen {
         collection = single("", 14, BLUE);
         collection.setGravity(Gravity.CENTER_VERTICAL);
         collection.setMinHeight(dp(48));
-        collection.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0);
         collection.setCompoundDrawablePadding(dp(6));
         collection.setOnClickListener(v -> openDrawer());
         filters.addView(collection, stretch());
@@ -459,10 +458,17 @@ public final class MainActivity extends Screen {
         }
         menu.setVisibility(tab == 2 ? View.GONE : View.VISIBLE);
         collection.setVisibility(tab == 2 ? View.INVISIBLE : View.VISIBLE);
-        String label = null;
-        for (Catalog.Folder item : library.catalog.folders) if (folder.equals(item.id)) label = item.name;
-        if (label == null && !library.incomplete) folder = "";
-        collection.setText(label == null ? "Collections" : label);
+        Catalog.Folder selected = null;
+        for (Catalog.Folder item : library.catalog.folders) {
+            if (folder.equals(item.id)) {
+                selected = item;
+                break;
+            }
+        }
+        if (selected == null && !library.incomplete) folder = "";
+        collection.setText(selected == null ? "Collections" : selected.name);
+        collection.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                CollectionIcons.drawable(selected == null ? "" : selected.icon), 0, 0, 0);
         String[] terms = query.trim().isEmpty() ? new String[0] : Catalog.normalize(query.trim()).split("\\s+");
         CollectionTree tree = tab == 2 ? null : new CollectionTree(library.catalog, tab == 1, terms);
         drawer.bind(tree, folder);

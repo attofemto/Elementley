@@ -4,6 +4,7 @@ from contextlib import ExitStack, closing
 import pytest
 from fastapi.testclient import TestClient
 
+from android.collection_icons import resources
 from paper_library.api import create_app
 from paper_library.library import Library
 from paper_library.store import COLLECTION_ICONS, operation
@@ -12,6 +13,11 @@ from test_sync import DavFolder
 
 API = "/api/v1"
 WRITE = {"X-Paper-Library": "1"}
+
+
+def test_android_collection_drawables_match_desktop_artwork():
+    for path, content in resources():
+        assert path.read_text(encoding="utf-8") == content, "Run python android/collection_icons.py"
 
 
 def test_collection_icon_optional_edits_and_bundled_catalog(tmp_path):

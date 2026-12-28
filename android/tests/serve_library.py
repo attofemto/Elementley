@@ -71,8 +71,11 @@ def populate(store, papers=3, batch_size=1):
     parent, child = fixture_id("Photonics"), fixture_id("Waveguides")
     store.commit([
         operation("collection", parent, "name", "Photonics"),
+        operation("collection", parent, "icon", "atom"),
         operation("collection", child, "name", "Waveguides"),
+        operation("collection", child, "icon", "microscope"),
         operation("collection", child, "parent_id", parent),
+        operation("collection", fixture_id("Reading list"), "name", "Reading list"),
     ])
     examples = [
         ("Mapping light in optical fibers", ["Chen, Kai", "Franco, Ana"], 2025, child,

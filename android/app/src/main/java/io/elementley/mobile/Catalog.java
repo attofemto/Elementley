@@ -89,12 +89,13 @@ final class Catalog {
     }
 
     static final class Folder {
-        final String id, name, parentId;
+        final String id, name, parentId, icon;
         final int depth;
 
         Folder(History.Row row, String parentId, int depth) {
             id = row.id;
             name = row.text("name");
+            icon = row.text("icon");
             this.parentId = parentId;
             this.depth = depth;
         }

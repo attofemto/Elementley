@@ -55,6 +55,33 @@ public class CatalogTest {
                 op("membership", CHILD + ":" + PAPER, "present", true));
     }
 
+    @Test public void nestedCollectionIconsFollowDesktopEditsAndResets() throws JSONException {
+        JSONObject original = importedPaper();
+        Catalog initial = Catalog.from(Collections.singletonList(original));
+        assertEquals("", initial.folders.get(0).icon);
+        JSONObject chosen = commit(2, 10, 2, new int[]{1},
+                op("collection", ROOT, "icon", "atom"),
+                op("collection", CHILD, "icon", "flask-round"));
+        Catalog updated = Catalog.from(Arrays.asList(chosen, original));
+        assertEquals("atom", updated.folders.get(0).icon);
+        assertEquals("flask-round", updated.folders.get(1).icon);
+        JSONObject reset = commit(3, 10, 3, new int[]{2},
+                op("collection", ROOT, "icon", null),
+                op("collection", CHILD, "name", "Apparatus"));
+        Catalog changed = Catalog.from(Arrays.asList(reset, original, chosen));
+        assertEquals("", changed.folders.get(0).icon);
+        assertEquals("flask-round", changed.folders.get(1).icon);
+    }
+
+    @Test public void collectionIconsUseOnlyBundledResources() {
+        assertEquals(R.drawable.ic_collection_atom, CollectionIcons.drawable("atom"));
+        assertEquals(R.drawable.ic_collection_chart_no_axes_combined, CollectionIcons.drawable("chart-no-axes-combined"));
+        assertNotEquals(CollectionIcons.drawable("microscope"), CollectionIcons.drawable("atom"));
+        assertEquals(R.drawable.ic_folder, CollectionIcons.drawable("unrecognized"));
+        assertEquals(R.drawable.ic_folder, CollectionIcons.drawable(null));
+        assertEquals(R.drawable.ic_folder, CollectionIcons.drawable(""));
+    }
+
     @Test public void metadataAndNestedFoldersIncludeLegacyPdfAndPdfSupplements() throws JSONException {
         JSONObject supplements = commit(2, 10, 2, new int[]{1},
                 op("attachment", SUPPLEMENT, "article", PAPER),
