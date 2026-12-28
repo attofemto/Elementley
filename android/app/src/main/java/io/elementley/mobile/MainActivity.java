@@ -5,10 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,13 +41,18 @@ public final class MainActivity extends Screen {
     private TextView status, count, collection, action;
     private ProgressBar meter;
     private Catalog displayed;
-    private EditText url, user, password, search;
+    private EditText url, user, password;
+    private FilterBar search;
+    private Bundle searchState;
+    private Catalog linkedCatalog;
+    private List<OfflineShelf.Copy> linkedCopies;
+    private Map<OfflineShelf.Copy, Catalog.Paper> offlineLinks;
     private ListView list;
     private final Papers papers = new Papers();
     private final ArrayList<TextView> tabs = new ArrayList<>();
     private boolean showingLibrary;
     private int tab;
-    private String folder = "", query = "";
+    private String folder = "";
     private int position;
     private static final String[] SORTS = {"Title A–Z", "Author A–Z", "Newest first"};
     private final PaperShortcut shortcuts = new PaperShortcut();
@@ -68,7 +71,7 @@ public final class MainActivity extends Screen {
         order = getPreferences(MODE_PRIVATE).getInt("sort", 0);
         if (state != null) {
             tab = state.getInt("tab");
-            query = state.getString("query", "");
+            searchState = state.getBundle("filters");
             folder = state.getString("folder", "");
             position = state.getInt("position");
         }
@@ -127,7 +130,7 @@ public final class MainActivity extends Screen {
         shortcuts.save(state);
         drawer.save(state);
         state.putInt("tab", tab);
-        state.putString("query", query);
+        state.putBundle("filters", search == null ? searchState : search.save());
         state.putString("folder", folder);
         if (list != null) state.putInt("position", list.getFirstVisiblePosition());
     }
@@ -202,7 +205,12 @@ public final class MainActivity extends Screen {
     private void signIn() {
         tab = 0;
         drawer.bind(null, "");
-        folder = query = "";
+        folder = "";
+        search = null;
+        searchState = null;
+        linkedCatalog = null;
+        linkedCopies = null;
+        offlineLinks = null;
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = stack();
         form.setPadding(dp(22), dp(20), dp(22), dp(20));
@@ -270,20 +278,12 @@ public final class MainActivity extends Screen {
         }));
         top.addView(icon(R.drawable.ic_more, "Library settings", this::connectionInfo));
         body.addView(top);
-        LinearLayout find = row();
-        style(find, 0xffeaf0fa, 15);
-        find.addView(icon(R.drawable.ic_search, "", null));
-        search = input("Title, author, DOI or tag", InputType.TYPE_CLASS_TEXT);
-        search.setPadding(0, 0, 0, 0);
-        search.setBackground(null);
-        search.setText(query);
-        find.addView(search, stretch());
-        ImageView clear = icon(R.drawable.ic_clear, "Clear search", () -> search.setText(""));
-        find.addView(clear);
-        clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
-        LinearLayout.LayoutParams margins = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-        margins.setMargins(dp(14), dp(8), dp(14), dp(4));
-        body.addView(find, margins);
+        search = new FilterBar(this, searchState, () -> {
+            filter();
+            list.setSelection(0);
+        });
+        searchState = null;
+        body.addView(search.view);
         LinearLayout filters = row();
         filters.setPadding(dp(14), 0, dp(8), 0);
         collection = single("", 14, BLUE);
@@ -320,36 +320,34 @@ public final class MainActivity extends Screen {
         list.setEmptyView(empty);
         indexed.addView(empty, MATCH_PARENT, MATCH_PARENT);
         body.addView(indexed, fill());
-        search.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            public void afterTextChanged(Editable s) {
-                query = s.toString();
-                clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
-                filter();
-                list.setSelection(0);
-            }
-        });
+        // In phone landscape the filter chips and bottom navigation would otherwise
+        // leave only a title line visible. Share the header with the three tabs.
+        android.content.res.Configuration config = getResources().getConfiguration();
+        boolean shortScreen = config.screenWidthDp >= 540 && config.screenHeightDp <= 480;
         LinearLayout nav = row();
-        nav.setPadding(dp(8), dp(7), dp(8), dp(7));
+        int vertical = shortScreen ? 0 : dp(7);
+        nav.setPadding(dp(8), vertical, dp(8), vertical);
         tabs.clear();
         for (int i = 0; i < TABS.length; i++) {
             int destination = i;
             TextView target = text(TABS[i], 13, INK, true);
             target.setCompoundDrawablesWithIntrinsicBounds(0, ICONS[i], 0, 0);
             target.setGravity(Gravity.CENTER);
-            target.setPadding(0, dp(7), 0, dp(6));
+            target.setPadding(0, shortScreen ? dp(3) : dp(7), 0, shortScreen ? dp(3) : dp(6));
             target.setOnClickListener(v -> {
                 hideKeyboard();
                 tab = destination;
                 folder = "";
-                search.setText("");
+                filter();
                 list.setSelection(0);
             });
             nav.addView(target, stretch());
             tabs.add(target);
         }
-        body.addView(nav);
+        if (shortScreen) {
+            top.addView(nav, top.getChildCount() - 2,
+                    new LinearLayout.LayoutParams(dp(266), WRAP_CONTENT));
+        } else body.addView(nav);
     }
 
     private void connectionInfo() {
@@ -446,11 +444,6 @@ public final class MainActivity extends Screen {
         indexed.letters(new LetterIndex(papers.items, orderKeys::get));
     }
 
-    private static boolean matches(String[] terms, String value) {
-        for (String term : terms) if (!value.contains(term)) return false;
-        return true;
-    }
-
     private void filter() {
         for (int i = 0; i < tabs.size(); i++) {
             style(tabs.get(i), tab == i ? LIGHT : 0x00000000, 16);
@@ -469,13 +462,18 @@ public final class MainActivity extends Screen {
         collection.setText(selected == null ? "Collections" : selected.name);
         collection.setCompoundDrawablesRelativeWithIntrinsicBounds(
                 CollectionIcons.drawable(selected == null ? "" : selected.icon), 0, 0, 0);
-        String[] terms = query.trim().isEmpty() ? new String[0] : Catalog.normalize(query.trim()).split("\\s+");
-        CollectionTree tree = tab == 2 ? null : new CollectionTree(library.catalog, tab == 1, terms);
+        PaperFilter criteria = search.filter();
+        CollectionTree tree = tab == 2 ? null : new CollectionTree(library.catalog, tab == 1, criteria);
         drawer.bind(tree, folder);
         papers.items.clear();
         if (tab == 2) {
+            if (linkedCatalog != library.catalog || linkedCopies != library.copies) {
+                linkedCatalog = library.catalog;
+                linkedCopies = library.copies;
+                offlineLinks = OfflineShelf.links(linkedCatalog, linkedCopies);
+            }
             for (OfflineShelf.Copy copy : library.copies) {
-                if (matches(terms, copy.searchText)) papers.items.add(copy);
+                if (criteria.matches(copy, offlineLinks.get(copy))) papers.items.add(copy);
             }
         } else {
             for (Catalog.Paper p : library.catalog.papers) {
@@ -486,8 +484,8 @@ public final class MainActivity extends Screen {
         int size = papers.getCount();
         int unit = tab == 2 ? R.plurals.pdfs : R.plurals.papers;
         count.setText(getResources().getQuantityString(unit, size, size));
-        String empty = "No matching papers";
-        if (terms.length == 0 && folder.isEmpty()) {
+        String empty = tab == 2 ? "No matching offline PDFs" : "No matching papers";
+        if (criteria.isEmpty() && folder.isEmpty()) {
             empty = switch (tab) {
                 case 2 -> "Tap the download icon beside a paper to read it offline.";
                 case 1 -> "Star papers in Elementley on your PC to see them here.";
@@ -495,7 +493,7 @@ public final class MainActivity extends Screen {
             };
         }
         if (library.incomplete && tab != 2) {
-            empty = query.isEmpty() && folder.isEmpty() && tab == 0
+            empty = criteria.isEmpty() && folder.isEmpty() && tab == 0
                     ? "Papers will appear here as they load." : "No matches in the papers loaded so far.";
         }
         ((TextView) list.getEmptyView()).setText(empty);

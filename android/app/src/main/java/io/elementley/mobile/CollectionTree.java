@@ -11,21 +11,19 @@ import java.util.Set;
 final class CollectionTree {
     private final Catalog catalog;
     private final boolean favoritesOnly;
-    private final String[] terms;
+    private final PaperFilter filter;
     private final Set<String> parents = new HashSet<>();
     private Map<String, Integer> counts;
 
-    CollectionTree(Catalog catalog, boolean favoritesOnly, String[] normalizedTerms) {
+    CollectionTree(Catalog catalog, boolean favoritesOnly, PaperFilter filter) {
         this.catalog = catalog;
         this.favoritesOnly = favoritesOnly;
-        terms = normalizedTerms.clone();
+        this.filter = filter;
         for (Catalog.Folder folder : catalog.folders) parents.add(folder.parentId);
     }
 
     boolean matches(Catalog.Paper paper) {
-        if (favoritesOnly && !paper.favorite) return false;
-        for (String term : terms) if (!paper.searchText.contains(term)) return false;
-        return true;
+        return (!favoritesOnly || paper.favorite) && filter.matches(paper);
     }
 
     int count(String folderId) {

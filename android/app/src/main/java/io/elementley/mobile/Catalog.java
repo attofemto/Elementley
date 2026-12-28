@@ -8,6 +8,7 @@ import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -57,6 +58,23 @@ final class Catalog {
             read = row.data.optBoolean("read");
             trashConflict = row.conflicts.contains("trashed");
             conflict = !row.conflicts.isEmpty();
+        }
+
+        // Cache only fields the reader searches. A fresh catalog gets fresh paper models.
+        private final EnumMap<PaperFilter.Field, String> normalized = new EnumMap<>(PaperFilter.Field.class);
+
+        String filterText(PaperFilter.Field field) {
+            if (field == PaperFilter.Field.ALL) return searchText;
+            return normalized.computeIfAbsent(field, key -> normalize(switch (key) {
+                case AUTHOR -> authors;
+                case TITLE -> title;
+                case YEAR -> year;
+                case PUBLICATION -> publication;
+                case DOI -> doi;
+                case TAG -> tags;
+                case CITATION_KEY -> citationKey;
+                case ALL -> searchText;
+            }));
         }
 
         private static String join(JSONArray items, String separator) throws JSONException {

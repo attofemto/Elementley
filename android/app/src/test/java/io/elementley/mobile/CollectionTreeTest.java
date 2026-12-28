@@ -4,6 +4,7 @@ import org.json.JSONException;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -39,7 +40,7 @@ public class CollectionTreeTest {
     }
 
     @Test public void totalsIncludeUnfiledPapersAndCountSharedAncestorsOnce() throws JSONException {
-        CollectionTree tree = new CollectionTree(catalog(), false, new String[0]);
+        CollectionTree tree = new CollectionTree(catalog(), false, new PaperFilter(Collections.emptyMap()));
         assertEquals(4, tree.count(""));
         assertEquals(2, tree.count("Optics"));
         assertEquals(2, tree.count("Fibers"));
@@ -50,7 +51,7 @@ public class CollectionTreeTest {
 
     @Test public void paperMatchesAndFolderCountsUseTheSameSearchAndFavorites() throws JSONException {
         Catalog catalog = catalog();
-        String[] terms = {"pulses", "laser"};
+        PaperFilter terms = new PaperFilter(Collections.singletonMap(PaperFilter.Field.ALL, "pulses laser"));
         CollectionTree search = new CollectionTree(catalog, false, terms);
         assertEquals(3, search.count(""));
         assertEquals(2, search.count("Optics"));
@@ -67,7 +68,7 @@ public class CollectionTreeTest {
 
     @Test public void openingAParentPreservesCollapsedChildrenAndSiblingOrder() throws JSONException {
         Catalog catalog = catalog();
-        CollectionTree tree = new CollectionTree(catalog, false, new String[0]);
+        CollectionTree tree = new CollectionTree(catalog, false, new PaperFilter(Collections.emptyMap()));
         assertTrue(tree.hasChildren("Optics"));
         assertTrue(tree.hasChildren("Fibers"));
         assertFalse(tree.hasChildren("Guides"));

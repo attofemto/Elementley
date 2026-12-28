@@ -1,5 +1,6 @@
 package io.elementley.mobile;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -8,8 +9,11 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
+import static io.elementley.mobile.PaperFilter.Field.*;
 import static org.junit.Assert.*;
 
 public class OfflineShelfTest {
@@ -29,6 +33,79 @@ public class OfflineShelfTest {
         Catalog.Attachment file = new Catalog.Attachment(row);
         paper.attachments.add(file);
         return file;
+    }
+
+    private static Catalog.Paper describedPaper() throws Exception {
+        History.Row row = new History.Row("p");
+        row.data.put("title", "Pulsów").put("authors", new JSONArray().put("Álvarez, T."))
+                .put("year", 2024).put("publication", "Optical Letters").put("doi", "10.0000/Sample")
+                .put("tags", new JSONArray().put("Lasers").put("Pulses")).put("citation_key", "Alvarez2024");
+        return new Catalog.Paper(row);
+    }
+
+    @Test public void fieldSearchUsesTheSavedRevisionEvenWithoutACatalog() throws Exception {
+        File root = temp.newFolder();
+        Catalog.Paper paper = describedPaper();
+        File pdf = temp.newFile();
+        new OfflineShelf(root).save(pdf, paper, attach(paper, "f", Dav.sha256(pdf)));
+        OfflineShelf.Copy copy = new OfflineShelf(root).list().get(0);
+        assertEquals("Pulsów", copy.filterValue(TITLE, null));
+        assertEquals("Álvarez, T.", copy.filterValue(AUTHOR, null));
+        assertEquals("2024", copy.filterValue(YEAR, null));
+        assertEquals("Optical Letters", copy.filterValue(PUBLICATION, null));
+        assertEquals("10.0000/Sample", copy.filterValue(DOI, null));
+        assertEquals("Lasers, Pulses", copy.filterValue(TAG, null));
+        assertEquals("Alvarez2024", copy.filterValue(CITATION_KEY, null));
+        assertEquals(copy.searchText, copy.filterValue(ALL, null));
+        assertTrue(copy.searchText.contains("paper.pdf"));
+        assertTrue(copy.searchText.contains("10.0000/sample"));
+        assertTrue(new PaperFilter(Map.of(AUTHOR, "alvarez", TAG, "pulses")).matches(copy, null));
+        assertFalse(new PaperFilter(Map.of(TITLE, "paper.pdf")).matches(copy, null));
+    }
+
+    @Test public void olderFieldsUseOnlyTheLinkedRevisionWithoutGuessingFromKeywords() throws Exception {
+        Catalog catalog = new Catalog();
+        Catalog.Paper paper = describedPaper();
+        catalog.papers.add(paper);
+        String digest = Dav.sha256(temp.newFile());
+        attach(paper, "f", digest);
+        attach(addPaper(catalog, "other"), "other-file", digest);
+        JSONObject metadata = new JSONObject().put("paper_id", "p").put("attachment_id", "f")
+                .put("title", "Original title").put("keywords", "Optical Letters 10.0000/Sample Lasers");
+        OfflineShelf.Copy copy = new OfflineShelf.Copy(new File(digest), metadata);
+        Catalog.Paper linked = OfflineShelf.links(catalog, List.of(copy)).get(copy);
+        assertSame(paper, linked);
+        assertEquals("Original title", copy.filterValue(TITLE, linked));
+        assertEquals("Optical Letters", copy.filterValue(PUBLICATION, linked));
+        assertEquals("10.0000/Sample", copy.filterValue(DOI, linked));
+        assertEquals("Lasers, Pulses", copy.filterValue(TAG, linked));
+        assertEquals("Alvarez2024", copy.filterValue(CITATION_KEY, linked));
+        assertEquals("", copy.filterValue(DOI, null));
+        assertTrue(copy.filterValue(ALL, null).contains("10.0000/sample"));
+        OfflineShelf.Copy emptyDoi = new OfflineShelf.Copy(new File(digest), metadata.put("doi", ""));
+        assertEquals("", emptyDoi.filterValue(DOI, linked));
+        paper.attachments.clear();
+        attach(paper, "f", "changed");
+        assertTrue(OfflineShelf.links(catalog, List.of(copy)).isEmpty());
+    }
+
+    @Test public void lookupRejectsPartialIdentifiersAndAmbiguousLegacyCopies() throws Exception {
+        Catalog catalog = new Catalog();
+        Catalog.Paper paper = describedPaper();
+        catalog.papers.add(paper);
+        File directory = new File(Dav.sha256(temp.newFile()));
+        attach(paper, "f", directory.getName());
+        OfflineShelf.Copy legacy = new OfflineShelf.Copy(directory, new JSONObject());
+        List<OfflineShelf.Copy> copies = Arrays.asList(legacy,
+                new OfflineShelf.Copy(directory, new JSONObject().put("paper_id", "p")),
+                new OfflineShelf.Copy(directory, new JSONObject().put("attachment_id", "f")));
+        Map<OfflineShelf.Copy, Catalog.Paper> links = OfflineShelf.links(catalog, copies);
+        assertEquals(1, links.size());
+        assertSame(paper, links.get(legacy));
+        attach(paper, "duplicate", directory.getName());
+        assertTrue(OfflineShelf.links(catalog, copies).isEmpty());
+        attach(addPaper(catalog, "other"), "third", directory.getName());
+        assertTrue(OfflineShelf.links(catalog, copies).isEmpty());
     }
 
     @Test public void sharedDownloadRetainsChosenPaperAndAttachmentAfterRestart() throws Exception {
