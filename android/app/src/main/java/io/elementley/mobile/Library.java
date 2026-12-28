@@ -151,7 +151,7 @@ public final class Library extends Application {
     boolean loading() { return load != null; }
 
     void resumeIfNeeded() {
-        if (resumeOnOpen && ready && connected && screen != null && !loading() && progress == null) {
+        if (resumeOnOpen && ready && connected && (screen != null || viewer != null) && !loading() && progress == null) {
             startLoad(null, null, null);
         }
     }
@@ -176,6 +176,7 @@ public final class Library extends Application {
         Load task = new Load();
         load = task;
         if (screen != null) screen.showProgress();
+        if (viewer != null) viewer.updateTools();
         try {
             startForegroundService(new Intent(this, CatalogSync.class));
         } catch (IllegalStateException | SecurityException restricted) {
@@ -284,6 +285,7 @@ public final class Library extends Application {
                 total = count;
                 if (screen != null) screen.showProgress();
                 if (service != null) service.update();
+                if (viewer != null && incomplete) viewer.updateTools();
             });
         }
     }

@@ -397,20 +397,38 @@ public final class MainActivity extends Screen {
     }
 
     private void openCopy(OfflineShelf.Copy copy) {
-        for (Catalog.Paper paper : library.catalog.papers) {
-            for (Catalog.Attachment file : paper.attachments) {
-                if (file.digest.equals(copy.digest)) {
-                    library.open(file.digest, paper.title, file.id);
-                    return;
-                }
-            }
+        OfflineShelf.Link link = copy.candidate(library.catalog);
+        if (link != null && !copy.legacy()) {
+            library.open(copy.digest, link.paper.title, link.file.id);
+            return;
         }
-        library.open(copy.digest, copy.title, "");
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setNegativeButton("Cancel", null);
+        if (link == null) {
+            String reason = copy.legacy()
+                    ? "This older download has no unique paper link."
+                    : "The original attachment is unavailable or has changed.";
+            dialog.setTitle("Open read-only?")
+                    .setMessage(reason + " To view or add notes, open the matching PDF from Library.")
+                    .setPositiveButton("Read only", (d, w) -> library.open(copy.digest, copy.title, ""));
+        } else {
+            dialog.setTitle("Use this paper’s notes?")
+                    .setMessage("This older download has no saved paper link. Check the matching entry before adding notes.\n\n"
+                            + title(link.paper.title) + "\n" + link.paper.authors + "\n" + link.file.name)
+                    .setNeutralButton("Read only", (d, w) -> library.open(copy.digest, copy.title, ""))
+                    .setPositiveButton("Use notes", (d, w) -> {
+                        OfflineShelf.Link current = copy.candidate(library.catalog);
+                        if (current == null || !current.file.id.equals(link.file.id)
+                                || !current.paper.id.equals(link.paper.id)) openCopy(copy);
+                        else library.open(copy.digest, current.paper.title, current.file.id);
+                    });
+        }
+        dialog.show();
     }
 
     private void confirmRemoval(String digest) {
         new AlertDialog.Builder(this).setTitle("Remove offline copy?")
-                .setMessage("This deletes the download from this device only.")
+                .setMessage("This removes the downloaded PDF from every entry that uses it on this device. "
+                        + "Your notes and the Nextcloud file will stay in place.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, w) -> library.remove(digest)).show();
     }

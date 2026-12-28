@@ -15,18 +15,52 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Each offline revision owns its title and file, even after the desktop replaces or unlinks it. */
 final class OfflineShelf {
+    static final class Link {
+        final Catalog.Paper paper;
+        final Catalog.Attachment file;
+
+        Link(Catalog.Paper paper, Catalog.Attachment file) {
+            this.paper = paper;
+            this.file = file;
+        }
+    }
+
     static final class Copy {
         final String digest, title, authors, year, name, searchText;
+        private final String paperId, attachmentId;
         final File pdf;
 
         Copy(File directory, JSONObject metadata) {
             digest = directory.getName();
             pdf = new File(directory, "document.pdf");
+            paperId = metadata.optString("paper_id");
+            attachmentId = metadata.optString("attachment_id");
             title = metadata.optString("title");
             authors = metadata.optString("authors");
             year = metadata.optString("year");
             name = metadata.optString("name");
             searchText = Catalog.normalize(String.join(" ", title, name, authors, year, metadata.optString("keywords")));
+        }
+
+        boolean legacy() {
+            return paperId.isEmpty() && attachmentId.isEmpty();
+        }
+
+        // The digest identifies PDF bytes. Notes belong to one specific attachment.
+        // For a legacy copy a sole candidate still requires user confirmation.
+        Link candidate(Catalog catalog) {
+            Link possible = null;
+            for (Catalog.Paper paper : catalog.papers) {
+                if (!legacy() && !paper.id.equals(paperId)) continue;
+                for (Catalog.Attachment file : paper.attachments) {
+                    if (!file.digest.equals(digest)) continue;
+                    if (file.id.equals(attachmentId)) return new Link(paper, file);
+                    if (!legacy()) continue;
+                    if (possible != null) return null;
+                    possible = new Link(paper, file);
+                }
+            }
+            return possible;
         }
     }
 
@@ -68,10 +102,13 @@ final class OfflineShelf {
     // Dav.download verifies the PDF before handing ownership to the shelf.
     void save(File verified, Catalog.Paper paper, Catalog.Attachment file) throws IOException, JSONException {
         File target = directory(file.digest);
+        // Repeated requests for identical bytes must not reassign the saved notes context.
+        if (new File(target, "document.pdf").isFile()) return;
         Files.createDirectories(root.toPath());
         File staged = Files.createTempDirectory(root.toPath(), "pending-").toFile();
         try {
-            JSONObject metadata = new JSONObject().put("title", paper.title).put("authors", paper.authors)
+            JSONObject metadata = new JSONObject().put("paper_id", paper.id).put("attachment_id", file.id)
+                    .put("title", paper.title).put("authors", paper.authors)
                     .put("year", paper.year).put("name", file.name)
                     .put("keywords", String.join(" ", paper.publication, paper.doi, paper.tags, paper.citationKey));
             Files.write(new File(staged, "paper.json").toPath(), metadata.toString().getBytes(UTF_8));

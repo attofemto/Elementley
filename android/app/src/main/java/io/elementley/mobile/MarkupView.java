@@ -32,6 +32,8 @@ final class MarkupView extends View {
     private Bitmap image;
     private float zoom = 1, offsetX, offsetY;
     private int anchor = -1;
+    private boolean placePage;
+    private boolean fullPage;
     boolean editable;
     PageSpace space;
     Tool tool = Tool.READ;
@@ -40,6 +42,7 @@ final class MarkupView extends View {
     MarkupView(ReaderActivity reader) {
         super(reader);
         this.reader = reader;
+        setClickable(true);
         setBackgroundColor(0xffe1e8f4);
         pinch = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector d) {
@@ -68,7 +71,8 @@ final class MarkupView extends View {
             }
 
             @Override public boolean onDoubleTap(MotionEvent e) {
-                zoomAt(zoom > 1 ? 1 : 2.4f, e.getX(), e.getY());
+                fullPage = zoom > 1.01f;
+                zoomAt(fullPage ? 1 : Math.max(2.4f, widthZoom()), e.getX(), e.getY());
                 return true;
             }
 
@@ -82,12 +86,17 @@ final class MarkupView extends View {
             }
 
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (zoom > 1 || a == null || Math.abs(vx) < Math.abs(vy)
+                if (target.width() > getWidth() + 1 || a == null || Math.abs(vx) < Math.abs(vy)
                         || Math.abs(a.getX() - b.getX()) < reader.dp(50)) return false;
                 reader.turn(vx < 0 ? 1 : -1);
                 return true;
             }
         });
+    }
+
+    private float widthZoom() {
+        if (image == null || getHeight() == 0) return 1f;
+        return ReadingScale.widthZoom(getWidth(), getHeight(), image.getWidth(), image.getHeight());
     }
 
     private void zoomAt(float value, float x, float y) {
@@ -115,8 +124,7 @@ final class MarkupView extends View {
 
     void display(Bitmap bitmap) {
         image = bitmap;
-        zoom = 1;
-        offsetX = offsetY = 0;
+        placePage = true;
         invalidate();
     }
 
@@ -161,7 +169,10 @@ final class MarkupView extends View {
             if (anchor >= 0 && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
                 int end = word(event, true);
                 if (end >= 0) selection = space.selection(anchor, end);
-                if (action == MotionEvent.ACTION_UP) anchor = -1;
+                if (action == MotionEvent.ACTION_UP) {
+                    anchor = -1;
+                    reader.showControls();
+                }
                 invalidate();
             }
             return true;
@@ -173,7 +184,7 @@ final class MarkupView extends View {
 
     @Override public boolean performClick() {
         super.performClick();
-        if (zoom > 1) zoomAt(1, getWidth() / 2f, getHeight() / 2f);
+        if (tool == Tool.READ) reader.toggleControls();
         return true;
     }
 
@@ -237,7 +248,15 @@ final class MarkupView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (image == null) return;
+        if (image == null || getWidth() == 0 || getHeight() == 0) return;
+        if (placePage) {
+            // Landscape starts at the top of a readable page. Keep the whole-page
+            // preference after a double tap, including subsequent page turns.
+            zoom = !fullPage && getWidth() > getHeight() ? widthZoom() : 1f;
+            offsetX = 0;
+            offsetY = Float.MAX_VALUE;
+            placePage = false;
+        }
         float scale = zoom * Math.min(getWidth() / (float) image.getWidth(), getHeight() / (float) image.getHeight());
         float width = image.getWidth() * scale, height = image.getHeight() * scale;
         float limitX = Math.max(0, (width - getWidth()) / 2f);

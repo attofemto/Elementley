@@ -34,6 +34,7 @@ public final class ReaderActivity extends Screen {
     private PdfRenderer renderer;
     private File pdf;
     private MarkupView page;
+    private ReaderChrome chrome;
     private Library library;
     private PdfText pdfText;
     private String digest, attachment;
@@ -50,23 +51,24 @@ public final class ReaderActivity extends Screen {
         digest = getIntent().getStringExtra("digest");
         attachment = getIntent().getStringExtra("attachment");
         library = (Library) getApplication();
-        LinearLayout root = stack();
+        LinearLayout footer = stack();
         LinearLayout header = row();
         header.addView(icon(R.drawable.ic_back, "Back to library", this::finish));
         header.addView(single(getIntent().getStringExtra("title"), 16, INK), stretch());
         notesButton = button("Notes", false, this::showNotes);
         header.addView(notesButton);
-        root.addView(header);
+        header.addView(icon(R.drawable.ic_fullscreen, "Hide controls", this::hideControls));
         page = new MarkupView(this);
-        root.addView(page, fill());
         status = text("", 13, MUTED, false);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(6), dp(3), dp(6), dp(3));
         status.setOnClickListener(v -> {
-            library.requestUpload(true);
+            if (library.incomplete) {
+                if (!library.loading()) library.refresh();
+            } else library.requestUpload(true);
             updateTools();
         });
-        root.addView(status);
+        footer.addView(status);
         LinearLayout tools = row();
         tools.setPadding(dp(8), dp(3), dp(8), 0);
         highlight = button("Highlight", false, this::highlightAction);
@@ -76,7 +78,7 @@ public final class ReaderActivity extends Screen {
         tools.addView(new View(this), dp(6), 1);
         tools.addView(comment, stretch());
         tools.addView(cancel);
-        root.addView(tools);
+
         LinearLayout controls = row();
         controls.setGravity(Gravity.CENTER);
         previous = icon(R.drawable.ic_back, "Previous page", () -> render(number - 1));
@@ -86,8 +88,18 @@ public final class ReaderActivity extends Screen {
         controls.addView(counter);
         controls.addView(next);
         controls.setPadding(dp(6), dp(6), dp(6), dp(6));
-        root.addView(controls);
-        content(root);
+        if (getResources().getConfiguration().screenWidthDp >= 520) {
+            LinearLayout strip = row();
+            strip.addView(controls);
+            strip.addView(tools, stretch());
+            footer.addView(strip);
+        } else {
+            footer.addView(tools);
+            footer.addView(controls);
+        }
+        chrome = new ReaderChrome(this, page, header, footer);
+        loadDraft(state);
+        if (state == null) chrome.explain();
         int start = state == null ? 0 : state.getInt("page");
         worker.execute(() -> {
             try {
@@ -110,6 +122,23 @@ public final class ReaderActivity extends Screen {
             }
         });
     }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && chrome != null) chrome.applyBars();
+    }
+
+    void showControls() { chrome.setVisible(true); }
+
+    private void hideControls() {
+        if (page.tool != MarkupView.Tool.READ) {
+            hint("Finish or cancel the annotation first.");
+            return;
+        }
+        chrome.setVisible(false);
+    }
+
+    void toggleControls() { chrome.toggle(); }
 
     private void fail(String message) {
         if (isFinishing() || isDestroyed()) return;
@@ -198,11 +227,17 @@ public final class ReaderActivity extends Screen {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putInt("page", number);
+        Bundle draft = captureDraft();
+        if (draft != null) {
+            state.putBundle("annotationDraft", draft);
+            if (total == 0) state.putInt("page", draft.getInt("page"));
+        }
         super.onSaveInstanceState(state);
     }
 
     @Override protected void onDestroy() {
         generation++;
+        closeDraftEditor();
         boolean remove = isFinishing() && getIntent().getBooleanExtra("temporary", false);
         worker.execute(() -> {
             if (renderer != null) renderer.close();
@@ -219,6 +254,7 @@ public final class ReaderActivity extends Screen {
         super.onResume();
         library.viewer = this;
         refreshMarks();
+        library.resumeIfNeeded();
     }
 
     @Override protected void onPause() {
@@ -243,6 +279,7 @@ public final class ReaderActivity extends Screen {
         }
         if (!page.editable && page.tool != MarkupView.Tool.READ) page.reset(MarkupView.Tool.READ);
         page.showMarks(notes, number);
+        restoreDraft();
         notesButton.setEnabled(!notes.isEmpty());
         notesButton.setText(notes.isEmpty() ? "Notes" : "Notes (" + notes.size() + ")");
         notesButton.setAlpha(notes.isEmpty() ? .5f : 1f);
@@ -276,7 +313,10 @@ public final class ReaderActivity extends Screen {
         if (saving && library.loading()) label = "Waiting for library refresh to finish before saving…";
         else if (saving) label = "Saving on this device…";
         else if (page.space == null && !extractionFailed) label = "Preparing page…";
-        else if (library.incomplete) label = "Editing is available after the library finishes loading.";
+        else if (library.incomplete) {
+            String message = library.loadMessage == null ? "Loading library…" : library.loadMessage;
+            label = library.loading() ? message + " · Editing after sync" : message + " · Tap to resume";
+        }
         else if (!page.editable) label = "This PDF is available for reading only.";
         else if (placing) label = "Tap the page to place your comment.";
         else if (selected) label = "Save the selection or attach a comment.";
@@ -299,6 +339,85 @@ public final class ReaderActivity extends Screen {
         else page.reset(page.tool == MarkupView.Tool.COMMENT ? MarkupView.Tool.READ : MarkupView.Tool.COMMENT);
     }
 
+    private Bundle pendingDraft;
+    private AlertDialog draftEditor;
+    private EditText draftField;
+    private float draftX, draftY;
+
+    private Bundle captureDraft() {
+        // A submitted mark already belongs to the library queue. Never offer it for a second save.
+        if (saving) return null;
+        if (pendingDraft != null && (total == 0 || pendingDraft.getInt("page") == number)) return pendingDraft;
+        boolean writing = draftEditor != null && draftEditor.isShowing();
+        if (!writing && page.selection.isEmpty()) return null;
+        Bundle draft = new Bundle();
+        draft.putString("digest", digest);
+        draft.putString("attachment", attachment);
+        draft.putInt("page", number);
+        if (writing) {
+            draft.putString("text", draftField.getText().toString());
+            draft.putInt("cursor", draftField.getSelectionStart());
+            draft.putFloat("x", draftX);
+            draft.putFloat("y", draftY);
+        }
+        // Keep PDF coordinates, independent of screen size and orientation.
+        float[] boxes = new float[page.selection.size() * 4];
+        int i = 0;
+        for (PageSpace.Box box : page.selection) {
+            boxes[i++] = box.left;
+            boxes[i++] = box.bottom;
+            boxes[i++] = box.right;
+            boxes[i++] = box.top;
+        }
+        draft.putFloatArray("boxes", boxes);
+        return draft;
+    }
+
+    void loadDraft(Bundle state) {
+        Bundle draft = state == null ? null : state.getBundle("annotationDraft");
+        if (draft != null && java.util.Objects.equals(digest, draft.getString("digest"))
+                && java.util.Objects.equals(attachment, draft.getString("attachment"))
+                && draft.getInt("page") == state.getInt("page")) {
+            pendingDraft = draft;
+        }
+    }
+
+    void restoreDraft() {
+        if (pendingDraft == null || page.space == null || !page.editable || saving) return;
+        Bundle draft = pendingDraft;
+        pendingDraft = null;
+        if (draft.getInt("page") != number) return;
+        float[] boxes = draft.getFloatArray("boxes");
+        if (boxes == null || boxes.length % 4 != 0) return;
+        List<PageSpace.Box> selection = new ArrayList<>();
+        for (int i = 0; i < boxes.length; i += 4) {
+            selection.add(new PageSpace.Box(boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]));
+        }
+        page.reset(selection.isEmpty() ? MarkupView.Tool.COMMENT : MarkupView.Tool.HIGHLIGHT);
+        page.selection = selection;
+        page.invalidate();
+        showControls();
+        updateTools();
+        if (draft.containsKey("text")) {
+            comment(draft.getFloat("x"), draft.getFloat("y"));
+            draftField.setText(draft.getString("text"));
+            draftField.setSelection(Math.max(0, Math.min(draft.getInt("cursor"), draftField.length())));
+        }
+    }
+
+    void closeDraftEditor() {
+        if (draftEditor != null) draftEditor.dismiss();
+    }
+
+    private void setEditorSaving(AlertDialog editor, boolean busy) {
+        if (editor == null || editor != draftEditor) return;
+        editor.setCancelable(!busy);
+        draftField.setEnabled(!busy);
+        editor.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!busy);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!busy);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setText(busy ? "Saving…" : "Save");
+    }
+
     void comment(float x, float y) {
         if (saving) return;
         EditText field = input("Write a comment", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -315,6 +434,16 @@ public final class ReaderActivity extends Screen {
                 .setTitle(page.selection.isEmpty() ? "Add comment" : "Comment on highlight")
                 .setView(container).setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", null).create();
+        draftEditor = dialog;
+        draftField = field;
+        draftX = x;
+        draftY = y;
+        dialog.setOnDismissListener(d -> {
+            if (draftEditor == dialog) {
+                draftEditor = null;
+                draftField = null;
+            }
+        });
         dialog.show();
         field.requestFocus();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -338,13 +467,13 @@ public final class ReaderActivity extends Screen {
                     ? page.space.note(number, x, y, text)
                     : PageSpace.highlight(number, page.selection, text);
             saving = true;
-            if (editor != null) editor.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            setEditorSaving(editor, true);
             updateTools();
             library.annotate(attachment, digest, mark, failure -> {
                 if (isDestroyed() || isFinishing()) return;
                 saving = false;
                 if (failure != null) {
-                    if (editor != null) editor.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                    setEditorSaving(editor, false);
                     updateTools();
                     new AlertDialog.Builder(this).setTitle("Could not save annotation").setMessage(failure)
                             .setPositiveButton("Close", null).show();

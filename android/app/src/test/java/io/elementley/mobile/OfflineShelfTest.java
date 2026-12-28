@@ -15,6 +15,102 @@ import static org.junit.Assert.*;
 public class OfflineShelfTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    private static Catalog.Paper addPaper(Catalog catalog, String id) throws Exception {
+        History.Row row = new History.Row(id);
+        row.data.put("title", "Identical title");
+        Catalog.Paper paper = new Catalog.Paper(row);
+        catalog.papers.add(paper);
+        return paper;
+    }
+
+    private static Catalog.Attachment attach(Catalog.Paper paper, String id, String digest) throws Exception {
+        History.Row row = new History.Row(id);
+        row.data.put("base", digest).put("name", "Paper.pdf");
+        Catalog.Attachment file = new Catalog.Attachment(row);
+        paper.attachments.add(file);
+        return file;
+    }
+
+    @Test public void sharedDownloadRetainsChosenPaperAndAttachmentAfterRestart() throws Exception {
+        File root = temp.newFolder();
+        OfflineShelf shelf = new OfflineShelf(root);
+        File pdf = temp.newFile();
+        String digest = Dav.sha256(pdf);
+        Catalog catalog = new Catalog();
+        Catalog.Paper other = addPaper(catalog, "other");
+        Catalog.Attachment shared = attach(other, "shared", digest);
+        Catalog.Paper chosen = addPaper(catalog, "chosen");
+        Catalog.Attachment original = attach(chosen, "original", digest);
+        shelf.save(pdf, chosen, original);
+        shelf.save(temp.newFile(), other, shared);
+
+        List<OfflineShelf.Copy> copies = new OfflineShelf(root).list();
+        assertEquals(1, copies.size());
+        OfflineShelf.Copy copy = copies.get(0);
+        assertFalse(copy.legacy());
+        assertSame(chosen, copy.candidate(catalog).paper);
+        assertSame(original, copy.candidate(catalog).file);
+    }
+
+    @Test public void samePaperDifferentAttachmentsHaveIndependentNotesContexts() throws Exception {
+        OfflineShelf shelf = new OfflineShelf(temp.newFolder());
+        File pdf = temp.newFile();
+        String digest = Dav.sha256(pdf);
+        Catalog catalog = new Catalog();
+        Catalog.Paper paper = addPaper(catalog, "paper");
+        attach(paper, "main", digest);
+        Catalog.Attachment supplement = attach(paper, "supplement", digest);
+        shelf.save(pdf, paper, supplement);
+        OfflineShelf.Copy copy = shelf.list().get(0);
+        assertSame(supplement, copy.candidate(catalog).file);
+        paper.attachments.remove(supplement);
+        assertNull(copy.candidate(catalog));
+    }
+
+    @Test public void changedOrReassignedAttachmentNeverRedirectsSavedNotes() throws Exception {
+        OfflineShelf shelf = new OfflineShelf(temp.newFolder());
+        File pdf = temp.newFile();
+        String digest = Dav.sha256(pdf);
+        Catalog catalog = new Catalog();
+        Catalog.Paper paper = addPaper(catalog, "paper");
+        Catalog.Attachment original = attach(paper, "file", digest);
+        shelf.save(pdf, paper, original);
+        OfflineShelf.Copy copy = shelf.list().get(0);
+        paper.attachments.clear();
+        Catalog.Paper other = addPaper(catalog, "other");
+        other.attachments.add(original);
+        assertNull(copy.candidate(catalog));
+        other.attachments.clear();
+        File replacement = temp.newFile();
+        Files.write(replacement.toPath(), new byte[]{1, 2, 3});
+        attach(paper, "file", Dav.sha256(replacement));
+        attach(other, "shared", digest);
+        assertNull(copy.candidate(catalog));
+        assertEquals(digest, Dav.sha256(copy.pdf));
+    }
+
+    @Test public void legacyCopyOffersOnlyUniqueCandidateForExplicitConfirmation() throws Exception {
+        File root = temp.newFolder();
+        File pdf = temp.newFile();
+        String digest = Dav.sha256(pdf);
+        File directory = new File(root, digest);
+        assertTrue(directory.mkdir());
+        Files.move(pdf.toPath(), new File(directory, "document.pdf").toPath());
+        Files.write(new File(directory, "paper.json").toPath(), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        OfflineShelf.Copy copy = new OfflineShelf(root).list().get(0);
+        Catalog catalog = new Catalog();
+        assertTrue(copy.legacy());
+        assertNull(copy.candidate(catalog));
+        Catalog.Paper paper = addPaper(catalog, "paper");
+        Catalog.Attachment only = attach(paper, "file", digest);
+        assertSame(only, copy.candidate(catalog).file);
+        attach(paper, "duplicate", digest);
+        assertNull(copy.candidate(catalog));
+        paper.attachments.remove(1);
+        attach(addPaper(catalog, "other"), "other-file", digest);
+        assertNull(copy.candidate(catalog));
+    }
+
     @Test public void onlyChosenRevisionSurvivesRestartAndRemovingItLeavesTheOtherPdf() throws Exception {
         File root = temp.newFolder();
         OfflineShelf shelf = new OfflineShelf(root);

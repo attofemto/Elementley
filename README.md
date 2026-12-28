@@ -12,18 +12,24 @@ Both views use a fictional demo library.
 
 ## Read on Android
 
-Install the [Android APK](dist/Elementley-0.2.1-android.apk) on Android 8 or later. Install version 0.2.1 over 0.1.0 or 0.2.0 to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
+Install the [Android APK](dist/Elementley-0.2.2-android.apk) on Android 8 or later. Install version 0.2.2 over your current release to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
 
 1. In Elementley on Android, paste the HTTPS **Sync folder URL** from the Windows settings. For a Nextcloud share link, leave **Username** blank and enter the share password. For an account WebDAV URL, use your username and app password.
 2. Tap **Connect to Nextcloud**. Once Nextcloud verifies the library, Elementley encrypts the connection details and password on your phone using Android Keystore. The library opens immediately. Browse, search and open available PDFs while more papers, collections and notes appear. The progress bar counts changes, which can include many papers or just one edit.
-3. Search by title, authors, year, publication, DOI, citation key or tag. Tap a paper to see its abstract and files. **Open PDF** uses a temporary download. Swipe sideways to turn pages, pinch to zoom, or tap the page number to jump. **Notes** lists Elementley notes and highlights by page.
+3. Search by title, authors, year, publication, DOI, citation key or tag. Tap a paper to see its abstract and files. **Open PDF** uses a temporary download. The reader opens full screen. Tap the page once to show or hide controls. Tap the page number to jump, or choose **Notes** to see saved annotations.
 4. Tap the download icon beside a paper to keep the main PDF. To keep a supplementary PDF, choose **Make available offline** under that file. Open **Offline** to read saved copies without a connection. Each download keeps the selected revision. If its desktop file is replaced, save the replacement separately.
 
 **Pause** stops the transfer and **Resume** continues with the verified changes already on your phone. The app retries temporary connection problems. If Android stops Elementley, reopen it to resume the initial load. Editing becomes available when the full library history has been checked. Use the refresh arrow for later changes from the desktop. On a private network, the phone needs access to Nextcloud when connecting or opening an online PDF.
 
+### Full-screen reading
+
+Turn the phone sideways to read at screen width. Drag vertically to read down the page. Double-tap to see the whole page or zoom in again. Pinch to adjust zoom. Swipe sideways between pages at page width or smaller, or tap once and use the arrows. Tap an existing note to read it. Swipe inward from the screen edge to reveal Android navigation.
+
+New offline downloads remember which paper and attachment you chose, even when other entries use the same PDF. An older download may ask you to confirm its paper or offer read-only access. Open the intended file from **Library** to edit it. There is still only one local download of identical PDF content.
+
 ### Highlight and comment on Android
 
-- Hold a word and drag across the passage, or tap **Highlight** and drag. Choose **Save highlight** or **Comment** to attach text to the highlight.
+- Hold a word and drag across the passage, or tap the page to reveal **Highlight** and drag. Rotating the phone preserves the draft and selection for the same PDF. Choose **Save highlight** or **Comment** to attach text to the highlight.
 - For a standalone comment, tap **Comment** with no selection, then tap a spot on the page. This also works on scans. Tap a saved mark to read its comment or open **Notes** to jump to a page.
 - Each edit saves locally. Elementley queues the annotations and sends them automatically over Wi-Fi, including while the app is in the background. The Nextcloud folder needs write access. If the server requires a VPN, keep it connected on Wi-Fi. Tap a pending sync message to retry.
 - The Windows app applies incoming annotations to the managed PDF during its next sync. The paper keeps its existing collections. Use the Android refresh arrow to pick up changes made on another device.
