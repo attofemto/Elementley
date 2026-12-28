@@ -1,0 +1,11 @@
+<resources>
+    <style name="Elementley" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#284D90</item>
+        <item name="android:windowBackground">#FAFBFF</item>
+        <item name="android:statusBarColor">#FAFBFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#162B4E</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

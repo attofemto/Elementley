@@ -1,10 +1,11 @@
-"""Package the Windows launcher, verified assets, and synthetic three-PC fixtures."""
+"""Package the versioned Windows MSI, its checksum and synthetic three-PC fixtures."""
 
 import argparse
-import json
+import re
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from paper_library.pdfs import digest_file
 from verify_pdf_reader_browser import write_text_pdf
@@ -12,12 +13,6 @@ from verify_pdf_reader_browser import write_text_pdf
 
 APP = Path(__file__).resolve().parents[1]
 PACKAGE_FILES = (
-    "Elementley.exe",
-    "Install Elementley.cmd",
-    "setup.ps1",
-    "pyproject.toml",
-    "launcher/Program.cs",
-    "launcher/start_backend.py",
     "tests/verify_windows_nextcloud_hosts.py",
     "Windows Nextcloud rehearsal.md",
 )
@@ -32,27 +27,20 @@ FIXTURES = {
 
 
 def package(output):
-    static = APP / "paper_library" / "static"
-    vendor = static / "vendor"
-    frontend = sorted(path for path in vendor.rglob("*") if path.is_file())
-    manifest = [{"path": path.relative_to(vendor).as_posix(), "sha256": digest_file(path)} for path in frontend]
-    verified = {asset["path"]: asset["sha256"] for asset in manifest}
-    styles_path = APP / "paper_library" / "citation_styles.json"
-    for style in json.loads(styles_path.read_text(encoding="utf-8")):
-        if verified.get(f"{style['id']}.csl", "").casefold() != style["sha256"].casefold():
-            raise ValueError(f"Run setup.ps1 to prepare the pinned {style['id']} citation style.")
-    for asset in ("pdf.mjs", "pdf.worker.mjs", "PDF.js-LICENSE", "locales-en-US.xml"):
-        if asset not in verified:
-            raise ValueError(f"Run setup.ps1 to prepare {asset}.")
+    with (APP / "pyproject.toml").open("rb") as stream:
+        version = tomllib.load(stream)["project"]["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Expected a three-part MSI version in pyproject.toml.")
+    msi = APP / "dist" / f"Elementley-{version}-win-x64.msi"
+    checksum = msi.with_suffix(".msi.sha256")
+    if not msi.is_file() or not checksum.is_file():
+        raise ValueError(f"Build {msi.name} and its checksum with installer/build_msi.py first.")
+    if checksum.read_text(encoding="ascii").split() != [digest_file(msi), msi.name]:
+        raise ValueError(f"The SHA-256 file does not match {msi.name}.")
     sources = [APP / relative for relative in PACKAGE_FILES]
-    sources.extend(sorted((APP / "paper_library").glob("*.py")))
-    sources.extend(sorted(path for path in static.iterdir() if path.is_file()))
-    sources.append(styles_path)
+    sources.append(checksum)
     if any(not path.is_file() for path in sources):
         raise ValueError("A required Elementley package file is missing.")
-    if any((APP / "Elementley.exe").stat().st_mtime < path.stat().st_mtime
-           for path in (APP / "launcher" / "Program.cs", static / "favicon.ico")):
-        raise ValueError("Build the current launcher with launcher/build.ps1 before packaging.")
 
     with TemporaryDirectory(prefix="elementley-windows-fixtures-") as directory:
         fixtures = []
@@ -61,9 +49,9 @@ def package(output):
             write_text_pdf(path, lines[0], [[(960 - index * 36, line) for index, line in enumerate(lines)]])
             fixtures.append(path)
         with ZipFile(output, mode="x", compression=ZIP_DEFLATED) as archive:
-            for path in sources + frontend:
+            archive.write(msi, f"Elementley/dist/{msi.name}", compress_type=ZIP_STORED)
+            for path in sources:
                 archive.write(path, f"Elementley/{path.relative_to(APP).as_posix()}")
-            archive.writestr("Elementley/frontend-assets.json", json.dumps(manifest, indent=2))
             for path in fixtures:
                 archive.write(path, f"Elementley/fixtures/{path.name}")
 

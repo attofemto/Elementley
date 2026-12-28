@@ -195,7 +195,7 @@ def formatted_bibliography(articles, style):
 
     style_path = STATIC / "vendor" / f"{style}.csl"
     if not style_path.is_file():
-        raise ValueError("Citation styles are missing. Run setup.ps1")
+        raise ValueError("Citation styles are missing. Run the Elementley MSI and select Repair.")
     style_object = CitationStylesStyle(str(style_path), validate=False)
     bibliography_style = style_object.root.bibliography
     if bibliography_style.get("second-field-align"):
@@ -329,7 +329,7 @@ def create_app(root=None, *, run_worker=True):
             for thread in threads:
                 thread.join(timeout=2)
 
-    app = FastAPI(title="Elementley", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.1", lifespan=lifespan)
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -6,6 +6,7 @@ import json
 import platform
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -16,6 +17,15 @@ import httpx
 import pypdfium2 as pdfium
 from pypdfium2 import raw
 
+# The archive holds the verifier separately from the installed application.
+RUNTIME = Path(sys.executable).resolve().parent
+INSTALLED = RUNTIME.name.casefold() == "runtime"
+APP = RUNTIME.parent if INSTALLED else Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    if not (APP / "paper_library" / "store.py").is_file():
+        raise SystemExit("Run this verifier with runtime\\python.exe from the Elementley installation.")
+    sys.path.insert(0, str(APP))
+
 from paper_library.pdfs import digest_file
 from paper_library.store import DIGEST, ID, Store, canonical, commit_id
 
@@ -23,7 +33,6 @@ from paper_library.store import DIGEST, ID, Store, canonical, commit_id
 MARKER = ".elementley-windows-rehearsal.json"
 ROLES = ("workstation", "laptop", "fresh")
 PHASES = ("empty", "offline", "conflicted", "converged")
-APP = Path(__file__).resolve().parents[1]
 
 
 def write_receipt(path, data):
@@ -153,7 +162,8 @@ def capture(root, phase, client):
     if (current_status["sync_state"] != status["sync_state"]
             or (phase == "offline" and current_status["last_sync"] != status["last_sync"])):
         raise ValueError("The device changed its sync state during capture. Retry after the sync operation finishes.")
-    package_sources = sorted((*APP.glob("paper_library/*.py"), *APP.glob("launcher/*.cs")))
+    launcher = APP / ("Elementley.exe" if INSTALLED else "launcher/Program.cs")
+    package_sources = sorted((*APP.glob("paper_library/*.py"), APP / "launcher/start_backend.py", launcher))
     package = sha256(canonical([[path.relative_to(APP).as_posix(), digest_file(path)] for path in package_sources])).hexdigest()
     return {**marker, "phase": phase, "utc": datetime.now(timezone.utc).isoformat(),
             "windows": windows_identity(marker["rehearsal"]), "package_sources": package,

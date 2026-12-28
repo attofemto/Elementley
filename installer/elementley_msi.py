@@ -17,10 +17,11 @@ from zipfile import ZipFile
 
 WIX_VERSION = "5.0.2"
 WIX_SHA256 = "f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173"
-WIX_URL = f"https://api.nuget.org/v3-flatcontainer/wix/{WIX_VERSION}/wix.{WIX_VERSION}.nupkg"
+WIX_UI_SHA256 = "5ef2c707614b9f70b6bbadd2d4abcb4124efee215e9b16bfbc80113079a604c7"
 WIX_NAMESPACE = "http://wixtoolset.org/schemas/v4/wxs"
 PRODUCT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/attofemto/Elementley/installer")
-REGISTRY_KEY = r"Software\Elementley\Installer\Components"
+INSTALLER_KEY = r"Software\Elementley\Installer"
+REGISTRY_KEY = INSTALLER_KEY + r"\Components"
 
 
 def identifier(kind, relative_path):
@@ -59,8 +60,34 @@ def add_payload(destination, source, root):
     return components
 
 
+def add_folder_picker(installer, directory):
+    ET.SubElement(installer, "ui:WixUI", Id="WixUI_InstallDir", InstallDirectory="INSTALLFOLDER")
+    ui = ET.SubElement(installer, "UI")
+    # Override the standard UI's sample license step in both directions.
+    ET.SubElement(ui, "Publish", Dialog="WelcomeDlg", Control="Next", Event="NewDialog",
+                  Value="InstallDirDlg", Condition="NOT Installed", Order="100")
+    ET.SubElement(ui, "Publish", Dialog="InstallDirDlg", Control="Back", Event="NewDialog",
+                  Value="WelcomeDlg", Order="100")
+
+    # Read the previous choice before a major upgrade removes the old product.
+    # A command-line path or one already selected in the UI takes precedence.
+    ET.SubElement(installer, "Property", Id="INSTALLFOLDER", Secure="yes")
+    previous = ET.SubElement(installer, "Property", Id="PREVIOUSINSTALLFOLDER")
+    ET.SubElement(previous, "RegistrySearch", Id="FindInstallFolder", Root="HKCU",
+                  Key=INSTALLER_KEY, Name="InstallFolder", Type="raw", Bitness="always64")
+    ET.SubElement(installer, "SetProperty", Id="INSTALLFOLDER", Value="[PREVIOUSINSTALLFOLDER]",
+                  After="AppSearch", Sequence="both",
+                  Condition="PREVIOUSINSTALLFOLDER AND NOT INSTALLFOLDER")
+    ET.SubElement(installer, "SetProperty", Id="ARPINSTALLLOCATION", Value="[INSTALLFOLDER]",
+                  After="CostFinalize", Sequence="execute")
+    location = component(directory, "install-location")
+    ET.SubElement(location, "RegistryValue", Root="HKCU", Key=INSTALLER_KEY,
+                  Name="InstallFolder", Type="string", Value="[INSTALLFOLDER]")
+    return location.attrib["Id"]
+
+
 def write_package(source, payload, version):
-    wix = ET.Element("Wix", xmlns=WIX_NAMESPACE)
+    wix = ET.Element("Wix", xmlns=WIX_NAMESPACE, **{"xmlns:ui": WIX_NAMESPACE + "/ui"})
     installer = ET.SubElement(
         wix, "Package", Name="Elementley", Manufacturer="Elementley", Language="1033",
         Version=version, Scope="perUser", InstallerVersion="500", Compressed="yes",
@@ -74,6 +101,7 @@ def write_package(source, payload, version):
     programs = ET.SubElement(local, "Directory", Id="LocalPrograms", Name="Programs")
     directory = ET.SubElement(programs, "Directory", Id="INSTALLFOLDER", Name="Elementley")
     components = add_payload(directory, payload, payload)
+    components.append(add_folder_picker(installer, directory))
 
     menu = ET.SubElement(installer, "StandardDirectory", Id="ProgramMenuFolder")
     menu_folder = ET.SubElement(menu, "Directory", Id="ElementleyMenuFolder", Name="Elementley")
@@ -89,14 +117,14 @@ def write_package(source, payload, version):
     ET.ElementTree(wix).write(source, encoding="utf-8", xml_declaration=True)
 
 
-def unpack_wix(destination):
-    with urlopen(WIX_URL, timeout=45) as response:
+def unpack_wix_package(destination, name, expected):
+    url = f"https://api.nuget.org/v3-flatcontainer/{name}/{WIX_VERSION}/{name}.{WIX_VERSION}.nupkg"
+    with urlopen(url, timeout=45) as response:
         package = response.read()
-    if hashlib.sha256(package).hexdigest() != WIX_SHA256:
-        raise ValueError("The downloaded WiX tool did not match its pinned SHA-256.")
+    if hashlib.sha256(package).hexdigest() != expected:
+        raise ValueError(f"The downloaded {name} package did not match its pinned SHA-256.")
     with ZipFile(BytesIO(package)) as archive:
         archive.extractall(destination)
-    return destination / "tools" / "net6.0" / "any" / "wix.dll"
 
 
 def build(payload, version, output):
@@ -125,10 +153,13 @@ def build(payload, version, output):
             raise ValueError("MSI build directory is outside the output folder.")
         source = staging / "Elementley.wxs"
         write_package(source, payload, version)
-        wix = unpack_wix(staging / "wix")
+        unpack_wix_package(staging / "wix", "wix", WIX_SHA256)
+        unpack_wix_package(staging / "ui", "wixtoolset.ui.wixext", WIX_UI_SHA256)
+        wix = staging / "wix" / "tools" / "net6.0" / "any" / "wix.dll"
+        ui = staging / "ui" / "wixext5" / "WixToolset.UI.wixext.dll"
         msi = staging / output.name
         subprocess.run([dotnet, "--roll-forward", "Major", wix, "build", "-arch", "x64",
-                        "-o", msi, source], check=True)
+                        "-ext", ui, "-o", msi, source], check=True)
         msi.replace(output)
     print(f"Built {output}")
 

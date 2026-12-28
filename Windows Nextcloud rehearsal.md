@@ -2,12 +2,34 @@
 
 Use the same archive on a workstation, a laptop, and a third Windows PC. Compare each archive's SHA-256 with the package checksum. Have two empty, dedicated writable Nextcloud shares ready, one for each reconnect order. All edits below use the included synthetic PDFs and disposable library homes.
 
+## Create the archive once
+
+On the build PC, run `tests\package_windows_rehearsal.py` from the repository root with the development Python environment, including Playwright, and a destination ZIP path. The packager reads the version from `pyproject.toml`, verifies the corresponding Windows MSI against its SHA-256 file in `dist`, and prints the resulting archive checksum. The archive includes the MSI and checksum, this guide, the verifier and six synthetic PDFs.
+
 ## Set up each PC
 
-Have Microsoft Edge or Google Chrome available. Extract the entire archive and open PowerShell in its `Elementley` folder. Setup uses the bundled launcher, PDF.js, and citation assets. It prepares a private 64-bit Python runtime if needed and downloads Python dependencies on the first run. Use the command below so you can set the rehearsal library home before launching Elementley.
+Have Microsoft Edge or Google Chrome available. Extract the archive and open 64-bit PowerShell in its `Elementley` folder. Check the installer before opening it.
 
 ```powershell
-PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -BundledAssets
+$msi = @(Get-ChildItem -LiteralPath .\dist -Filter 'Elementley-*-win-x64.msi' -File)
+if ($msi.Count -ne 1) { throw 'Expected one Windows MSI in the rehearsal archive.' }
+$msi = $msi[0]
+$expected = (Get-Content -LiteralPath ($msi.FullName + '.sha256') -Raw).Trim()
+$actual = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash
+if ($expected -ne "$actual  $($msi.Name)") { throw 'Installer checksum mismatch.' }
+Invoke-Item -LiteralPath $msi.FullName
+```
+
+Finish the installer and choose a writable application folder. Try a custom folder with spaces on at least one PC. The MSI includes Python and all runtime dependencies. Leave the Start menu shortcut closed until you have prepared the test library. In the same PowerShell window, find the selected installation and check that it contains the launcher and Python.
+
+```powershell
+$install = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Elementley\Installer' -Name InstallFolder -ErrorAction Stop
+$python = Join-Path $install 'runtime\python.exe'
+$launcher = Join-Path $install 'Elementley.exe'
+foreach ($file in @($python, $launcher)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file $file" }
+}
+$verify = 'tests\verify_windows_nextcloud_hosts.py'
 ```
 
 Use one shared rehearsal UUID for three PCs and a different UUID for the other reconnect order. Set the role independently on each PC. Use `workstation` and `laptop` as the first editor in the two runs. Give each run and role an empty library home.
@@ -17,16 +39,15 @@ $rehearsal = '<shared-UUID>'
 $first = 'workstation'
 $role = 'workstation'
 $env:PAPER_LIBRARY_HOME = Join-Path $env:LOCALAPPDATA "Elementley-Rehearsal-$rehearsal-$role"
-$python = '.\.venv\Scripts\python.exe'
-$verify = 'tests\verify_windows_nextcloud_hosts.py'
-& $python $verify prepare $env:PAPER_LIBRARY_HOME $rehearsal $first $role
-& .\Elementley.exe
+& $python -I -B $verify prepare $env:PAPER_LIBRARY_HOME $rehearsal $first $role
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare an empty rehearsal home.' }
+& $launcher
 ```
 
 Wait for the empty library to open before capturing the initial receipt.
 
 ```powershell
-& $python $verify capture $env:PAPER_LIBRARY_HOME empty "$first-$role-empty.json"
+& $python -I -B $verify capture $env:PAPER_LIBRARY_HOME empty "$first-$role-empty.json"
 ```
 
 If port 8765 is already in use by Elementley, close that backend before launching a rehearsal home. After identifying the empty library, enter the disposable WebDAV share and password directly in **Settings** when that PC is ready for its initial sync.
@@ -49,7 +70,7 @@ If port 8765 is already in use by Elementley, close that backend before launchin
 6. On each PC capture `converged`. Give the three converged receipts to the comparison command below. Keep the empty, offline, and conflicted receipts, the screenshots of the conflict choices and reconnect order, and the synthetic managed PDFs or PDFium fingerprints with the result.
 
 ```powershell
-& $python $verify compare "$first-workstation-converged.json" "$first-laptop-converged.json" "$first-fresh-converged.json"
+& $python -I -B $verify compare "$first-workstation-converged.json" "$first-laptop-converged.json" "$first-fresh-converged.json"
 ```
 
 Repeat with the laptop reconnecting first in a second test share. Keep both sets of receipts with the archive checksum.

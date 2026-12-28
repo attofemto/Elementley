@@ -1,8 +1,8 @@
-"""Build the offline Elementley x64 MSI from a prepared source checkout."""
+"""Build the offline Elementley x64 MSI directly from a clean checkout."""
 
 import argparse
 import hashlib
-import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,9 +14,6 @@ from tempfile import TemporaryDirectory
 
 PROJECT = Path(__file__).resolve().parents[1]
 TOOLS = PROJECT / "installer"
-PDFJS_FILES = ("pdf.mjs", "pdf.worker.mjs", "PDF.js-LICENSE")
-PDFJS_DIRECTORIES = ("cmaps", "standard_fonts", "wasm", "iccs")
-CSL_FILES = ("locales-en-US.xml", "CSL-styles-README.md", "CSL-locales-README.md")
 
 
 def sha256(path):
@@ -24,47 +21,39 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def build_launcher(destination):
+    framework = Path(os.environ["WINDIR"]) / "Microsoft.NET"
+    compiler = next((path for name in ("Framework64", "Framework")
+                     if (path := framework / name / "v4.0.30319/csc.exe").is_file()), None)
+    if compiler is None:
+        raise ValueError("The Windows .NET Framework C# compiler is unavailable.")
+    icon = PROJECT / "paper_library/static/favicon.ico"
+    subprocess.run([
+        compiler, "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/debug-",
+        "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll",
+        "/reference:System.Management.dll", f"/win32icon:{icon}", f"/out:{destination}",
+        PROJECT / "launcher/Program.cs",
+    ], check=True)
+
+
 def stage_app(destination):
     code = PROJECT / "paper_library"
     static = code / "static"
-    vendor = static / "vendor"
-    if not (vendor / "pdf.mjs").is_file():
-        raise ValueError("Run setup.ps1 before building the MSI to prepare the frontend assets.")
-    subprocess.run(
-        [sys.executable, "-I", str(PROJECT / "launcher" / "install_pdfjs.py"),
-         str(PROJECT / ".elementley-setup")],
-        cwd=PROJECT, check=True,
-    )
-    manifest = code / "citation_styles.json"
-    styles = json.loads(manifest.read_text(encoding="utf-8"))
-    for style in styles:
-        path = vendor / f"{style['id']}.csl"
-        if sha256(path).casefold() != style["sha256"].casefold():
-            raise ValueError(f"{path.name} failed validation. Run setup.ps1 again.")
-
-    subprocess.run(
-        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-         str(PROJECT / "launcher" / "build.ps1")],
-        cwd=PROJECT, check=True,
-    )
-    shutil.copy2(PROJECT / "Elementley.exe", destination)
+    build_launcher(destination / "Elementley.exe")
     launcher = destination / "launcher"
     launcher.mkdir()
     shutil.copy2(PROJECT / "launcher" / "start_backend.py", launcher)
 
     target = destination / "paper_library"
     target_static = target / "static"
-    target_vendor = target_static / "vendor"
-    target_vendor.mkdir(parents=True)
-    for path in [*sorted(code.glob("*.py")), manifest]:
+    target_static.mkdir(parents=True)
+    for path in [*sorted(code.glob("*.py")), code / "citation_styles.json"]:
         shutil.copy2(path, target)
     for path in sorted(static.iterdir()):
         if path.is_file():
             shutil.copy2(path, target_static)
-    for name in (*PDFJS_FILES, *CSL_FILES, *(f"{style['id']}.csl" for style in styles)):
-        shutil.copy2(vendor / name, target_vendor)
-    for name in PDFJS_DIRECTORIES:
-        shutil.copytree(vendor / name, target_vendor / name)
+    subprocess.run([sys.executable, "-I", TOOLS / "prepare_assets.py",
+                    "--destination", target_static / "vendor"], check=True)
 
 
 def build(output_directory, version):

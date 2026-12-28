@@ -20,7 +20,7 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("Elementley")]
 [assembly: AssemblyProduct("Elementley")]
 [assembly: AssemblyDescription("Launch or activate the local Elementley library")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.1.1.0")]
 
 internal static class Program
 {
@@ -238,7 +238,7 @@ internal static class Program
         var bootstrap = Path.Combine(AppDirectory, @"launcher\start_backend.py");
         var assets = Path.Combine(AppDirectory, @"paper_library\static\vendor\pdf.mjs");
         if (!File.Exists(python) || !File.Exists(bootstrap) || !File.Exists(assets))
-            throw new InvalidOperationException("Repair the Elementley installation or run Install Elementley.cmd in a source checkout.");
+            throw new InvalidOperationException("Elementley files are missing. Run the Elementley MSI and select Repair.");
 
         var startInfo = HiddenStartInfo(python, "-I -B " + Quote(bootstrap));
         startInfo.EnvironmentVariables["PAPER_LIBRARY_HOME"] = dataDirectory;

@@ -1,6 +1,6 @@
 # Elementley
 
-Elementley is an independent clone of Mendeley Desktop, built as a Windows-local web app for reading, annotating, and organizing research PDFs. Each installation keeps a full offline library and exchanges changes through a dedicated Nextcloud WebDAV folder.
+Elementley is an independent clone of Mendeley Desktop. The Windows app keeps a full offline library for reading, annotating, and organizing research PDFs. The Android reader connects directly to the same Nextcloud WebDAV folder and saves individual PDFs on request.
 
 ## Screenshots
 
@@ -10,34 +10,57 @@ Both views use a fictional demo library.
 
 ![Elementley PDF reader with a highlighted passage, annotation tools, and the Notes panel](docs/screenshots/pdf-reader.png)
 
+## Read on Android
+
+Install the [Android APK](dist/Elementley-0.2.0-android.apk) on Android 8 or later. You can install it over version 0.1.0. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
+
+1. In Elementley on Android, paste the HTTPS **Sync folder URL** from the Windows settings. For a Nextcloud share link, leave **Username** blank and enter the share password. For an account WebDAV URL, use your username and app password.
+2. Tap **Connect to Nextcloud**. The app caches the library index, including metadata, collections and notes. Tap the refresh arrow for changes from the desktop. On a private network, the phone needs access to the Nextcloud server while connecting or opening an online PDF.
+3. Search by title, authors, year, publication, DOI, citation key or tag. Tap a paper to see its abstract and files. **Open PDF** uses a temporary download. Swipe sideways to turn pages, pinch to zoom, or tap the page number to jump. **Notes** lists Elementley notes and highlights by page.
+4. Tap the download icon beside a paper to keep the main PDF. To keep a supplementary PDF, choose **Make available offline** under that file. Open **Offline** to read saved copies without a connection. Each download keeps the selected revision. If its desktop file is replaced, save the replacement separately.
+
+### Highlight and comment on Android
+
+- Hold a word and drag across the passage, or tap **Highlight** and drag. Choose **Save highlight** or **Comment** to attach text to the highlight.
+- For a standalone comment, tap **Comment** with no selection, then tap a spot on the page. This also works on scans. Tap a saved mark to read its comment or open **Notes** to jump to a page.
+- Each edit saves locally. Elementley queues the annotations and sends them automatically over Wi-Fi, including while the app is in the background. The Nextcloud folder needs write access. If the server requires a VPN, keep it connected on Wi-Fi. Tap a pending sync message to retry.
+- The Windows app applies incoming annotations to the managed PDF during its next sync. The paper keeps its existing collections. Use the Android refresh arrow to pick up changes made on another device.
+
+Removing a download affects only this phone. **Sign in again** updates credentials for the same library. After pending annotations sync, **Disconnect** clears the local sign-in, index and downloads. [Android build and test instructions](android/README.md)
+
 ## Install on Windows
 
-Download [Elementley for Windows x64](dist/Elementley-0.1.0-win-x64.msi), open the MSI, and start **Elementley** from the Start menu. The 28 MB download installs about 103 MB of app files. The MSI includes Python, its libraries, the PDF viewer, and citation styles. You can install it offline after downloading it. The package installs for your Windows user and appears in **Settings → Apps → Installed apps**. Your paper library lives in `%LOCALAPPDATA%\Elementley`. OCR for scanned PDFs uses a separate Tesseract installation.
+1. Download [Elementley for Windows x64](dist/Elementley-0.1.1-win-x64.msi) and open the MSI. Close any running copy of Elementley before upgrading.
+2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
+3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
-## Run from a Git clone
+The folder choice applies to the app and its bundled runtime. Your library and settings stay in `%LOCALAPPDATA%\Elementley` unless you have configured a separate data folder. Upgrades from version 0.1.1 onward remember your chosen installation folder.
 
-On x64 Windows, double-click **Install Elementley.cmd** in the project folder. Setup uses an internet connection to prepare a private Python runtime, install the app's libraries and browser assets, and build the launcher. Elementley opens when setup finishes. A clean install uses about 160 MB for the app and its runtimes. Your paper library and optional Tesseract use additional space.
+The 28 MB download installs about 103 MB of app files. The MSI includes Python, its libraries, the PDF viewer, and citation styles. You can install it offline after downloading it. The package installs for your Windows user and appears in **Settings → Apps → Installed apps**. OCR for scanned PDFs uses a separate Tesseract installation.
 
-Run the installer again after updating the checkout. For setup from a terminal, run the following command. Pass `-Python` with the path to a 64-bit Python 3.11 or newer to use it when creating the app environment.
+For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
-```powershell
-PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+```bat
+msiexec.exe /i ".\Elementley-0.1.1-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
 
-Double-click **Elementley.exe** to start the local backend and open Elementley in a dedicated Edge or Chrome window. Launch it again to return to the existing Elementley window. The executable uses the Python environment and assets in the app folder. To run it in a terminal instead, use `.\.venv\Scripts\python.exe -m paper_library` and open [Elementley](http://127.0.0.1:8765). Press **Ctrl+C** to stop a terminal run. The backend keeps watching the inbox and synchronizing after the browser window closes.
+## Launch Elementley
+
+Open **Elementley** from the Start menu to start the local backend and open a dedicated Edge or Chrome window. Launch it again to return to the existing window. The backend keeps watching the inbox and synchronizing after the browser window closes.
 
 After you resize and close the dedicated window, Elementley restores its size the next time it opens. A window closed maximized reopens maximized.
 
 If the library folder is configured through a Windows junction, the launcher checks the underlying folder so it can reuse the running backend and dedicated browser profile.
 
-Setup verifies the Python runtime archive, the pinned PDF.js browser bundle, and the CSL styles and locale before installing them. PDF rendering and citation formatting use those local assets. Choose among APA 7, IEEE, ACS, Chicago author–date, Harvard (Cite Them Right), MLA 9, Nature, Vancouver (NLM), AMA 11, American Physical Society, Optica, and Science. [Citation Style Language styles](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e)
+The MSI build verifies the Python runtime archive, PDF.js browser bundle, citation styles and locale before packaging them. PDF rendering and citation formatting use those local assets. Choose among APA 7, IEEE, ACS, Chicago author–date, Harvard (Cite Them Right), MLA 9, Nature, Vancouver (NLM), AMA 11, American Physical Society, Optica, and Science. [Citation Style Language styles](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e)
 
 The default app data folder is `%LOCALAPPDATA%\Elementley`. Set `PAPER_LIBRARY_HOME` before launch to run with a separate library, for example when rehearsing migration or sync.
 The launcher checks the running backend's data folder before reusing it. If port 8765 is already serving another library, close that backend before opening the requested one.
 
 ```powershell
 $env:PAPER_LIBRARY_HOME = Join-Path $env:LOCALAPPDATA 'Elementley-Interop'
-.\.venv\Scripts\python.exe -m paper_library
+$install = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Elementley\Installer' -Name InstallFolder
+& (Join-Path $install 'Elementley.exe')
 ```
 
 For scanned pages, install Tesseract and make `tesseract.exe` available on the PATH used to launch the backend. A Conda installation at `.ocr-runtime` in the app folder also works. In **Settings**, choose installed OCR language codes, such as `eng` or `eng+ces`. [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
@@ -46,12 +69,13 @@ Elementley refreshes the local full-text index when the PDF decoder or OCR runti
 
 ## Rebuild the Windows MSI
 
-On x64 Windows, use Windows PowerShell with a .NET 8 or later runtime available through `dotnet`. From the repository root, run these two commands. The build downloads and verifies the pinned tools, Python runtime, dependency wheels, and frontend assets. It writes the MSI and its SHA-256 checksum to `dist/`. Pass `--output-directory` to build into another folder. For a new release, bump the version in `pyproject.toml` so Windows Installer can upgrade an existing installation.
+To build from source, use x64 Windows with 64-bit Python 3.11 or later, the Windows .NET Framework C# compiler, and a .NET 8 or later runtime available through `dotnet`. Run this command from the repository root.
 
 ```powershell
-PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
-& .\.venv\Scripts\python.exe .\installer\build_msi.py
+python -I .\installer\build_msi.py
 ```
+
+The build runs in a temporary directory. It compiles the launcher and downloads and verifies the pinned WiX tools, Python runtime, dependency wheels, PDF.js and citation assets. It writes the offline MSI and SHA-256 checksum to `dist/`. Pass `--output-directory` to build into another folder. Bump the version in `pyproject.toml` before releasing an upgrade.
 
 ## Organize and annotate
 
@@ -111,10 +135,12 @@ Select **Move to Trash** to hide a paper from active collections, search results
 
 ## Verify the app
 
-The automated tests use temporary libraries and simulated HTTP services. Install the test runner in the app environment.
+The automated tests use temporary libraries and simulated HTTP services. To run them from source, prepare a separate development environment and verified browser assets.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install 'pytest>=8,<10'
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e . 'pytest>=8,<10'
+.\.venv\Scripts\python.exe -I .\installer\prepare_assets.py
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 

@@ -1,4 +1,4 @@
-"""Install the browser assets from the pinned PDF.js npm archive."""
+"""Verify and stage PDF.js and the pinned citation assets for Windows builds and tests."""
 
 import argparse
 import base64
@@ -111,11 +111,10 @@ def staged_assets(archive, stage):
     return assets
 
 
-def install_pdfjs(project, cache):
+def install_pdfjs(project, cache, vendor):
     project = project.resolve()
     filename, url, expected = pinned_archive(project)
     archive = cached_archive(cache, filename, url, expected)
-    vendor = project / "paper_library" / "static" / "vendor"
     with TemporaryDirectory(prefix="elementley-pdfjs-", dir=vendor.parent) as directory:
         stage = Path(directory)
         with archive.open("rb") as stream:
@@ -134,11 +133,50 @@ def install_pdfjs(project, cache):
             source.replace(target)
 
 
+CSL_STYLES = "https://raw.githubusercontent.com/citation-style-language/styles/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e"
+CSL_LOCALES = "https://raw.githubusercontent.com/citation-style-language/locales/1d8cae8dcf374f0afc637d4b2085ccba99efde97"
+
+
+def install_citations(project, vendor):
+    files = {
+        "CSL-styles-README.md": (f"{CSL_STYLES}/README.md",
+                                 "eeda35e6ab1c71ef74ba98e8d63f3f5c07e1b1c458b92d54cdd7515afcb1b04e"),
+        "CSL-locales-README.md": (f"{CSL_LOCALES}/README.md",
+                                  "f8e1b34d3e1b66f101b45bc45e5fca0397aa923fe4abeab6f98139c8f731c320"),
+        "locales-en-US.xml": (f"{CSL_LOCALES}/locales-en-US.xml",
+                              "ac864c7c21166b4390d82c31792cdc509400727fa0060b43d8aa17e07f9cb079"),
+    }
+    manifest = project / "paper_library" / "citation_styles.json"
+    for style in json.loads(manifest.read_text(encoding="utf-8")):
+        if not re.fullmatch(r"[a-z0-9-]+", style["id"]):
+            raise ValueError("Invalid citation style name.")
+        filename = style["id"] + ".csl"
+        files[filename] = (f"{CSL_STYLES}/{filename}", style["sha256"].lower())
+
+    with TemporaryDirectory(prefix="elementley-csl-", dir=vendor.parent) as directory:
+        for name, (url, expected) in files.items():
+            target = vendor / name
+            if target.is_file() and not target.is_symlink() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+                continue
+            with urlopen(url, timeout=45) as response:
+                data = response.read()
+            if hashlib.sha256(data).hexdigest() != expected:
+                raise ValueError(f"{name} failed SHA-256 verification.")
+            staged = Path(directory) / name
+            staged.write_bytes(data)
+            staged.replace(target)
+
+
 if __name__ == "__main__":
+    project = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cache_directory", type=Path)
-    arguments = parser.parse_args()
+    parser.add_argument("--destination", type=Path, default=project / "paper_library/static/vendor")
+    vendor = parser.parse_args().destination.absolute()
+    if vendor.resolve() != vendor:
+        parser.error("Choose an asset folder without directory links.")
+    vendor.mkdir(parents=True, exist_ok=True)
     try:
-        install_pdfjs(Path(__file__).resolve().parents[1], arguments.cache_directory)
+        install_pdfjs(project, project / ".elementley-setup", vendor)
+        install_citations(project, vendor)
     except (OSError, KeyError, ValueError, tarfile.TarError) as error:
-        parser.exit(1, f"PDF.js installation failed: {error}\n")
+        parser.exit(1, f"Could not prepare the browser assets: {error}\n")
