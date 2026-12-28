@@ -997,7 +997,42 @@ def test_reconcile_keeps_a_repair_queued_again_during_the_projection_pass(tmp_pa
         assert library.pending_object_repairs() == set()
 
 
-@pytest.mark.parametrize("during_ocr", ["another reconcile", "settings change", "newer reindex", "object change"])
+def test_same_profile_partial_ocr_stays_cached_and_searchable_after_restart(tmp_path, monkeypatch):
+    root = tmp_path / "device"
+    source = tmp_path / "partial.pdf"
+    source.write_bytes(fixture_pdf())
+
+    monkeypatch.setattr("paper_library.library.text_index_profile", lambda language: f"test-ocr={language}")
+    monkeypatch.setattr("paper_library.library.inspect_pdf", lambda *_: {
+        "metadata": {"title": "Partial OCR fixture"},
+        "pages": ["Retained calibration text"],
+        "readonly": False,
+        "warnings": ["OCR was incomplete"],
+    })
+
+    original = Library(root)
+    with closing(original.store.db):
+        original.import_pdf(source, source.name)
+        digest = digest_file(source)
+
+        def unexpected_retry(*_):
+            pytest.fail("A current-profile partial index should not start OCR again")
+
+        monkeypatch.setattr("paper_library.library.inspect_pdf", unexpected_retry)
+        assert original.reconcile(defer_indexes=True) == []
+        original.reconcile()
+
+    reopened = Library(root)
+    with closing(reopened.store.db):
+        assert reopened.reconcile(defer_indexes=True) == []
+        reopened.reconcile()
+        assert reopened.store.indexed(digest, "test-ocr=eng:partial")
+        assert reopened.store.snippets("calibration")[digest][0]["page"] == 0
+
+
+@pytest.mark.parametrize(
+    "during_ocr", ["another reconcile", "settings change", "newer reindex", "different stale index", "object change"],
+)
 def test_cached_partial_ocr_retries_release_lock_and_guard_index(tmp_path, monkeypatch, during_ocr):
     library = Library(tmp_path / "device")
     source = tmp_path / "paper.pdf"
@@ -1008,7 +1043,10 @@ def test_cached_partial_ocr_retries_release_lock_and_guard_index(tmp_path, monke
         "metadata": {"title": "OCR Fixture"}, "pages": [], "readonly": False, "warnings": [],
     })
     library.import_pdf(source, source.name)
-    library.store.index(digest, ["cached optical terms", ""], "test-ocr=eng:partial")
+    previous_profile = "test-ocr=older:partial"
+    current_profile = "test-ocr=eng:partial"
+    different_profile = "test-ocr=intermediate:partial"
+    library.store.index(digest, ["cached optical terms", ""], previous_profile)
 
     started = Event()
     finish = Event()
@@ -1022,7 +1060,8 @@ def test_cached_partial_ocr_retries_release_lock_and_guard_index(tmp_path, monke
             assert finish.wait(10)
             return {"pages": ["", "recovered second page"], "readonly": False, "warnings": ["Retry is partial"]}
         assert during_ocr == "newer reindex"
-        return {"pages": ["newer partial text"], "readonly": False, "warnings": ["Newer OCR is partial"]}
+        return {"pages": ["Newer replacement OCR output", "Newer second page"],
+                "readonly": False, "warnings": ["Newer OCR is partial"]}
 
     monkeypatch.setattr("paper_library.library.inspect_pdf", inspect_once)
 
@@ -1033,6 +1072,8 @@ def test_cached_partial_ocr_retries_release_lock_and_guard_index(tmp_path, monke
                 library.save_settings({"ocr_languages": "deu"})
             if during_ocr == "newer reindex":
                 library.index_pdf(digest)
+            if during_ocr == "different stale index":
+                library.store.index(digest, ["Different optical text"], different_profile)
             if during_ocr == "object change":
                 library.store.blob(digest).write_bytes(b"corrupt cached object")
         if during_ocr == "another reconcile":
@@ -1048,18 +1089,25 @@ def test_cached_partial_ocr_retries_release_lock_and_guard_index(tmp_path, monke
         retry.result(timeout=5)
 
     assert library.settings()["auto_mark_read"] is True
-    assert library.store.indexed(digest, "test-ocr=eng:partial")
     if during_ocr == "another reconcile":
+        assert library.store.indexed(digest, current_profile)
         assert library.store.page_text(digest) == [(0, "cached optical terms"), (1, "recovered second page")]
+        assert library.reconcile(defer_indexes=True) == []
         library.reconcile()
         assert attempts == ["eng"]
     elif during_ocr in {"settings change", "object change"}:
+        assert library.store.indexed(digest, previous_profile)
         assert library.store.page_text(digest) == [(0, "cached optical terms"), (1, "")]
         assert attempts == ["eng"]
         if during_ocr == "object change":
             assert "integrity check" in " ".join(library.warnings.values())
+    elif during_ocr == "different stale index":
+        assert library.store.indexed(digest, different_profile)
+        assert library.store.page_text(digest) == [(0, "Different optical text")]
+        assert attempts == ["eng"]
     else:
-        assert library.store.page_text(digest) == [(0, "newer partial text")]
+        assert library.store.indexed(digest, current_profile)
+        assert library.store.page_text(digest) == [(0, "Newer replacement OCR output"), (1, "Newer second page")]
         assert attempts == ["eng", "eng"]
 
 
@@ -1080,7 +1128,7 @@ def test_worker_projects_and_syncs_while_prioritizing_fresh_ocr(tmp_path, monkey
             operation("attachment", attachment, "base", digest),
         ])
     monkeypatch.setattr("paper_library.library.text_index_profile", lambda language: f"test-ocr={language}")
-    library.store.index(partial, ["old partial text"], "test-ocr=eng:partial")
+    library.store.index(partial, ["old partial text"], "test-ocr=older:partial")
     library.store.set_settings({"webdav_url": "https://sync.invalid/library", "webdav_username": "fixture"})
     monkeypatch.setattr(api.keyring, "get_password", lambda *_: "fixture-password")
 

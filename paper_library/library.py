@@ -321,7 +321,7 @@ class DeferredIndex:
     ocr: str
     profile: str
     warning_key: str
-    cached_partial: bool
+    previous_profile: str | None
 
 
 class Library:
@@ -337,7 +337,6 @@ class Library:
         self.sync_error = None
         self.readonly_by_digest = {}
         self.verified_files = {}
-        self.partial_indexes = set()
         self._deferred_indexes_in_progress = set()
         self._annotation_cache_size = -1
         self._annotations_by_pdf = {}
@@ -708,19 +707,15 @@ class Library:
             self.warnings[f"ocr:{digest}"] = " · ".join(parsed["warnings"])
         else:
             self.warnings.pop(f"ocr:{digest}", None)
-        # A failed OCR pass can still provide page text. Recheck it after restart.
         index_version = profile if not parsed["warnings"] else f"{profile}:partial"
         self.store.index(digest, parsed["pages"], index_version)
-        if parsed["warnings"]:
-            self.partial_indexes.add((digest, profile))
 
     def _deferred_index_current(self, job):
-        if ((job.digest, job.profile) in self.partial_indexes or job.digest in self.pending_object_repairs()
-                or self.store.indexed(job.digest, job.profile)):
+        if (job.digest in self.pending_object_repairs()
+                or self.store.index_profile(job.digest) != job.previous_profile):
             return False
         ocr = self.store.setting("ocr_languages", DEFAULT_SETTINGS["ocr_languages"])
-        return (text_index_profile(ocr) == job.profile
-                and self.store.indexed(job.digest, f"{job.profile}:partial") == job.cached_partial)
+        return text_index_profile(ocr) == job.profile
 
     def index_deferred_pdf(self, job):
         digest, profile = job.digest, job.profile
@@ -740,8 +735,8 @@ class Library:
                 self.verified_object(digest)
                 if self.verified_files[base][0] != revision:
                     return
-                if job.cached_partial and parsed["warnings"]:
-                    # A second partial pass may fail earlier and miss already indexed pages.
+                if job.previous_profile is not None and parsed["warnings"]:
+                    # An incomplete reindex can miss pages that were searchable before.
                     pages = list(parsed["pages"])
                     for page, previous in self.store.page_text(digest):
                         if page >= len(pages):
@@ -1785,16 +1780,17 @@ class Library:
                             configured = self.store.setting("ocr_languages", DEFAULT_SETTINGS["ocr_languages"])
                             if configured != ocr:
                                 ocr, profile = configured, text_index_profile(configured)
+                            previous_profile = self.store.index_profile(digest)
                             if rebuild:
                                 if (digest, profile) not in reindexed:
                                     self.index_pdf(digest, profile)
                                     reindexed.add((digest, profile))
-                            elif (digest, profile) not in self.partial_indexes and not self.store.indexed(digest, profile):
-                                cached_partial = self.store.indexed(digest, f"{profile}:partial")
-                                if defer_indexes or cached_partial:
+                            # Keep incomplete results until the PDF or the indexing profile changes.
+                            elif previous_profile not in (profile, f"{profile}:partial"):
+                                if defer_indexes or (previous_profile or "").endswith(":partial"):
                                     prior = deferred.get(digest)
                                     if prior is None or prior.profile != profile:
-                                        deferred[digest] = DeferredIndex(digest, ocr, profile, key, cached_partial)
+                                        deferred[digest] = DeferredIndex(digest, ocr, profile, key, previous_profile)
                                 else:
                                     self.index_pdf(digest, profile)
                         self.materialize(attachment, rebuild=rebuild)
@@ -1809,7 +1805,7 @@ class Library:
                 self.refresh_bibtex()
                 if repairs:
                     self._complete_object_repairs(repairs, rebuilt)
-        jobs = sorted(deferred.values(), key=lambda job: job.cached_partial)
+        jobs = sorted(deferred.values(), key=lambda job: job.previous_profile is not None)
         if defer_indexes:
             return jobs
         for job in jobs:

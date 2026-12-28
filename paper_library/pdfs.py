@@ -149,7 +149,8 @@ def _ocr_page(document, index, language, executable, tessdata=None, *, include_l
                 page.close()
         data_arguments = ["--tessdata-dir", str(tessdata)] if tessdata else []
         arguments = [*data_arguments, "-l", language]
-        options = dict(capture_output=True, timeout=90, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        options = dict(capture_output=True, timeout=90, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                       env={**os.environ, "OMP_THREAD_LIMIT": "1"})
         if include_layout:
             output = path.with_suffix("")
             result = subprocess.run([executable, str(path), str(output), *arguments, "txt", "tsv"], **options)

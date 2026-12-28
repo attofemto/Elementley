@@ -564,9 +564,13 @@ class Store:
                 WHERE excluded.observed_at >= reader_positions.observed_at
             """, (attachment, base, observed_at, page, top, left, scale, zoom_mode, rotation))
 
-    def indexed(self, digest, ocr):
+    def index_profile(self, digest):
         with self.lock:
-            return self.db.execute("SELECT ocr FROM indexed WHERE digest=?", (digest,)).fetchone() == (ocr,)
+            row = self.db.execute("SELECT ocr FROM indexed WHERE digest=?", (digest,)).fetchone()
+        return row[0] if row is not None else None
+
+    def indexed(self, digest, ocr):
+        return ocr is not None and self.index_profile(digest) == ocr
 
     def index(self, digest, pages, ocr):
         with self.lock:
