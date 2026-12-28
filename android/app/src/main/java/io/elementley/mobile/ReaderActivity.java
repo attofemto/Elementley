@@ -1,8 +1,6 @@
 package io.elementley.mobile;
 
 import android.app.AlertDialog;
-import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -27,7 +25,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Renders just the visible page. No external PDF app or exported file URI is needed. */
+/** Renders a moving window of pages. No external PDF app or exported file URI is needed. */
 public final class ReaderActivity extends Screen {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<JSONObject> notes = new ArrayList<>();
@@ -36,7 +34,7 @@ public final class ReaderActivity extends Screen {
     private MarkupView page;
     private ReaderChrome chrome;
     private Library library;
-    private PdfText pdfText;
+    private PdfPageCache cache;
     private String digest, attachment;
     private TextView highlight, comment, status, notesButton;
     private ImageView cancel;
@@ -44,7 +42,7 @@ public final class ReaderActivity extends Screen {
     private ImageView previous, next;
     private TextView counter;
     private int number, total;
-    private volatile int generation;
+    private boolean attachmentEditable;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -114,8 +112,12 @@ public final class ReaderActivity extends Screen {
                 int pages = renderer.getPageCount();
                 if (pages == 0) throw new IOException("Empty PDF");
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     total = pages;
-                    render(start);
+                    int target = Math.min(2560, getResources().getDisplayMetrics().widthPixels * 2);
+                    cache = new PdfPageCache(renderer, pdf, worker, target, page::cacheChanged);
+                    page.open(cache, pages);
+                    render(Math.min(start, total - 1));
                 });
             } catch (Exception problem) {
                 runOnUiThread(() -> fail("Cannot open this PDF. It may be locked or damaged."));
@@ -148,56 +150,26 @@ public final class ReaderActivity extends Screen {
 
     private void render(int index) {
         if (index < 0 || index >= total || isFinishing() || isDestroyed()) return;
+        page.jump(index);
+    }
+
+    void visiblePage(int index, PdfPageCache.Entry entry) {
         number = index;
-        extractionFailed = false;
-        page.loading();
+        locked = entry == null || entry.readOnly;
+        extractionFailed = entry != null && (entry.renderFailed || entry.textFailed);
+        page.space = entry == null ? null : entry.space;
         previous.setEnabled(index > 0);
         next.setEnabled(index + 1 < total);
         previous.setAlpha(previous.isEnabled() ? 1f : .32f);
         next.setAlpha(next.isEnabled() ? 1f : .32f);
         counter.setText(getString(R.string.page_count, number + 1, total));
         page.setContentDescription("Page " + (number + 1) + " of " + total);
-        int request = ++generation;
-        int target = Math.min(2560, getResources().getDisplayMetrics().widthPixels * 2);
-        worker.execute(() -> {
-            if (request != generation) return;
-            try (PdfRenderer.Page source = renderer.openPage(index)) {
-                int w = source.getWidth(), h = source.getHeight();
-                double scale = Math.min(target / (double) w, Math.min(3200.0 / h, Math.sqrt(4000000.0 / w / h)));
-                Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int) (w * scale)),
-                        Math.max(1, (int) (h * scale)), Bitmap.Config.ARGB_8888);
-                bitmap.eraseColor(Color.WHITE);
-                source.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                runOnUiThread(() -> {
-                    if (generation == request) page.display(bitmap);
-                    else bitmap.recycle();
-                });
-            } catch (RuntimeException error) {
-                runOnUiThread(() -> fail("Could not display this page."));
-                return;
-            }
-            if (request != generation) return;
-            try {
-                if (pdfText == null) pdfText = new PdfText(pdf);
-                PageSpace model = pdfText.page(index);
-                runOnUiThread(() -> {
-                    if (generation != request) return;
-                    locked = pdfText.readOnly;
-                    page.space = model;
-                    refreshMarks();
-                });
-            } catch (IOException | RuntimeException | LinkageError unavailable) {
-                runOnUiThread(() -> {
-                    if (generation != request) return;
-                    extractionFailed = true;
-                    updateTools();
-                });
-            }
-        });
+        updatePageTools();
     }
 
     private void jump() {
         if (total == 0) return;
+        page.stop();
         EditText field = input("1 – " + total, InputType.TYPE_CLASS_NUMBER);
         field.setText(String.valueOf(number + 1));
         field.selectAll();
@@ -212,6 +184,7 @@ public final class ReaderActivity extends Screen {
     }
 
     private void showNotes() {
+        page.stop();
         notes.sort(Comparator.comparingInt(note -> note.optInt("page")));
         List<JSONObject> displayed = new ArrayList<>(notes);
         String[] labels = new String[notes.size()];
@@ -236,14 +209,11 @@ public final class ReaderActivity extends Screen {
     }
 
     @Override protected void onDestroy() {
-        generation++;
+        if (cache != null) cache.close();
         closeDraftEditor();
         boolean remove = isFinishing() && getIntent().getBooleanExtra("temporary", false);
         worker.execute(() -> {
             if (renderer != null) renderer.close();
-            if (pdfText != null) {
-                try { pdfText.close(); } catch (IOException ignored) { }
-            }
             if (remove && pdf != null) pdf.delete();
         });
         worker.shutdown();
@@ -258,6 +228,7 @@ public final class ReaderActivity extends Screen {
     }
 
     @Override protected void onPause() {
+        page.stop();
         library.viewer = null;
         super.onPause();
     }
@@ -268,21 +239,26 @@ public final class ReaderActivity extends Screen {
 
     void refreshMarks() {
         notes.clear();
-        page.editable = false;
+        attachmentEditable = false;
         for (Catalog.Paper paper : library.catalog.papers) {
             for (Catalog.Attachment file : paper.attachments) {
                 if (file.id.equals(attachment) && file.digest.equals(digest)) {
                     notes.addAll(file.annotations);
-                    page.editable = !library.incomplete && page.space != null && !locked && !file.conflict && !paper.trashConflict;
+                    attachmentEditable = !file.conflict && !paper.trashConflict;
                 }
             }
         }
-        if (!page.editable && page.tool != MarkupView.Tool.READ) page.reset(MarkupView.Tool.READ);
-        page.showMarks(notes, number);
-        restoreDraft();
+        page.showMarks(notes);
         notesButton.setEnabled(!notes.isEmpty());
         notesButton.setText(notes.isEmpty() ? "Notes" : "Notes (" + notes.size() + ")");
         notesButton.setAlpha(notes.isEmpty() ? .5f : 1f);
+        updatePageTools();
+    }
+
+    private void updatePageTools() {
+        page.editable = attachmentEditable && !library.incomplete && page.space != null && !locked;
+        if (!page.editable && page.tool != MarkupView.Tool.READ) page.reset(MarkupView.Tool.READ);
+        restoreDraft();
         updateTools();
     }
 

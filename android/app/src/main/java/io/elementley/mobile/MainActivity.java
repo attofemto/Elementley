@@ -2,6 +2,7 @@ package io.elementley.mobile;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -14,6 +15,9 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.CheckBox;
+import android.widget.PopupMenu;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -22,6 +26,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.WeakHashMap;
+import java.util.Map;
 import java.util.List;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -43,9 +51,21 @@ public final class MainActivity extends Screen {
     private int tab;
     private String folder = "", query = "";
     private int position;
+    private static final String[] SORTS = {"Title A–Z", "Author A–Z", "Newest first"};
+    private final PaperShortcut shortcuts = new PaperShortcut();
+    private CollectionDrawer drawer;
+    private IndexedList indexed;
+    private ImageView menu;
+    private TextView sort;
+    private int order;
+    // Paper models are immutable. Reuse sort keys while typing, but let superseded
+    // catalog batches and offline revisions be collected.
+    private final Map<Object, String> orderKeys = new WeakHashMap<>();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        shortcuts.receive(getIntent(), state);
+        order = getPreferences(MODE_PRIVATE).getInt("sort", 0);
         if (state != null) {
             tab = state.getInt("tab");
             query = state.getString("query", "");
@@ -73,7 +93,20 @@ public final class MainActivity extends Screen {
         meter = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(meter, MATCH_PARENT, dp(4));
         root.addView(body, fill());
-        content(root);
+        drawer = new CollectionDrawer(this, root, state, this::hideKeyboard, id -> {
+            folder = id;
+            filter();
+            list.setSelection(0);
+        });
+        FrameLayout insets = new FrameLayout(this);
+        insets.addView(drawer.layout, MATCH_PARENT, MATCH_PARENT);
+        content(insets);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        shortcuts.receive(intent, null);
     }
 
     @Override protected void onResume() {
@@ -91,6 +124,8 @@ public final class MainActivity extends Screen {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        shortcuts.save(state);
+        drawer.save(state);
         state.putInt("tab", tab);
         state.putString("query", query);
         state.putString("folder", folder);
@@ -161,11 +196,12 @@ public final class MainActivity extends Screen {
         if (library.reader != null) {
             startActivity(library.reader);
             library.reader = null;
-        }
+        } else shortcuts.consume(this, library, this::details);
     }
 
     private void signIn() {
         tab = 0;
+        drawer.bind(null, "");
         folder = query = "";
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = stack();
@@ -219,11 +255,13 @@ public final class MainActivity extends Screen {
         if (password != null) password.getText().clear();
         url = user = password = null;
         LinearLayout top = row();
-        top.setPadding(dp(18), dp(6), dp(4), dp(4));
+        top.setPadding(dp(4), dp(6), dp(4), dp(4));
+        menu = icon(R.drawable.ic_menu, "Open collections", this::openDrawer);
+        top.addView(menu);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.elementley);
         top.addView(mark, dp(23), dp(36));
-        TextView title = text("Elementley", 22, INK, true);
+        TextView title = single("Elementley", 21, INK);
         title.setPadding(dp(10), 0, 0, 0);
         top.addView(title, stretch());
         top.addView(icon(R.drawable.ic_refresh, "Refresh library", () -> {
@@ -247,20 +285,26 @@ public final class MainActivity extends Screen {
         margins.setMargins(dp(14), dp(8), dp(14), dp(4));
         body.addView(find, margins);
         LinearLayout filters = row();
-        filters.setPadding(dp(15), 0, dp(8), 0);
-        count = single("", 14, MUTED);
-        filters.addView(count, stretch());
-        collection = single("Collections", 14, BLUE);
+        filters.setPadding(dp(14), 0, dp(8), 0);
+        collection = single("", 14, BLUE);
         collection.setGravity(Gravity.CENTER_VERTICAL);
         collection.setMinHeight(dp(48));
-        collection.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 3 / 5);
-        collection.setPadding(dp(8), 0, dp(8), 0);
         collection.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0);
-        collection.setCompoundDrawablePadding(dp(7));
-        collection.setOnClickListener(v -> chooseCollection());
-        filters.addView(collection);
+        collection.setCompoundDrawablePadding(dp(6));
+        collection.setOnClickListener(v -> openDrawer());
+        filters.addView(collection, stretch());
+        count = single("", 13, MUTED);
+        count.setPadding(dp(4), 0, dp(5), 0);
+        filters.addView(count);
+        sort = single("", 14, BLUE);
+        sort.setMinHeight(dp(48));
+        sort.setGravity(Gravity.CENTER);
+        sort.setPadding(dp(8), 0, dp(4), 0);
+        sort.setOnClickListener(v -> chooseOrder());
+        filters.addView(sort);
         body.addView(filters);
-        list = new ListView(this);
+        indexed = new IndexedList(this);
+        list = indexed.list;
         list.setDivider(new ColorDrawable(LINE));
         list.setDividerHeight(1);
         list.setBackgroundColor(PAPER);
@@ -275,8 +319,8 @@ public final class MainActivity extends Screen {
         empty.setPadding(dp(26), dp(12), dp(26), dp(12));
         empty.setGravity(Gravity.CENTER);
         list.setEmptyView(empty);
-        body.addView(list, fill());
-        body.addView(empty, fill());
+        indexed.addView(empty, MATCH_PARENT, MATCH_PARENT);
+        body.addView(indexed, fill());
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -310,13 +354,42 @@ public final class MainActivity extends Screen {
     }
 
     private void connectionInfo() {
-        int count = library.copies.size();
-        String downloaded = getResources().getQuantityString(R.plurals.pdfs, count, count);
-        new AlertDialog.Builder(this).setTitle("Nextcloud library")
-                .setMessage(downloaded + " saved on this device. Disconnecting removes your sign-in, library index and offline copies from this device. Your Nextcloud library stays intact.")
-                .setNegativeButton("Cancel", null)
-                .setNeutralButton("Sign in again", (d, w) -> renewConnection())
-                .setPositiveButton("Disconnect", (d, w) -> library.disconnect()).show();
+        LinearLayout form = stack();
+        form.setPadding(dp(20), dp(14), dp(20), dp(8));
+        CheckBox confirm = new CheckBox(this);
+        confirm.setText(R.string.ask_for_wifi);
+        confirm.setTextColor(INK);
+        confirm.setTextSize(16);
+        confirm.setMinHeight(dp(52));
+        confirm.setChecked(library.askBeforeDownload());
+        confirm.setOnCheckedChangeListener((button, checked) -> library.setAskBeforeDownload(checked));
+        form.addView(confirm);
+        gap(form, 6);
+        form.addView(text("Applies to Open PDF and offline downloads. Saved PDFs open without asking.", 14, MUTED, false));
+        gap(form, 20);
+        form.addView(text("Nextcloud", 16, INK, true));
+        int size = library.copies.size();
+        paragraph(form, getResources().getQuantityString(R.plurals.pdfs, size, size) + " saved on this device");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog settings = new AlertDialog.Builder(this).setTitle("Settings").setView(scroll)
+                .setPositiveButton("Done", null).create();
+        gap(form, 14);
+        form.addView(button("Sign in again", false, () -> {
+            settings.dismiss();
+            renewConnection();
+        }));
+        gap(form, 6);
+        TextView disconnect = button("Disconnect", false, () -> {
+            settings.dismiss();
+            new AlertDialog.Builder(this).setTitle("Disconnect from Nextcloud?")
+                    .setMessage("This removes your sign-in, library index and offline copies from this device. Your Nextcloud library stays intact.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Disconnect", (d, w) -> library.disconnect()).show();
+        });
+        disconnect.setTextColor(ERROR);
+        form.addView(disconnect);
+        settings.show();
     }
 
     private void renewConnection() {
@@ -333,21 +406,45 @@ public final class MainActivity extends Screen {
                         account.getText().toString().trim(), secret.getText().toString())).show();
     }
 
-    private void chooseCollection() {
-        List<Catalog.Folder> folders = library.catalog.folders;
-        String[] names = new String[folders.size() + 1];
-        names[0] = "All collections";
-        for (int i = 0; i < folders.size(); i++) {
-            Catalog.Folder item = folders.get(i);
-            StringBuilder indent = new StringBuilder();
-            for (int j = 0; j < Math.min(item.depth, 6); j++) indent.append("     ");
-            names[i + 1] = indent + (item.depth > 0 ? "↳  " : "") + item.name;
-        }
-        new AlertDialog.Builder(this).setTitle("Collections").setItems(names, (d, i) -> {
-            folder = i == 0 ? "" : folders.get(i - 1).id;
+    private void openDrawer() {
+        hideKeyboard();
+        drawer.open();
+    }
+
+    private void chooseOrder() {
+        PopupMenu options = new PopupMenu(this, sort);
+        for (int i = 0; i < SORTS.length; i++) options.getMenu().add(0, i, i, orderLabel(i));
+        options.setOnMenuItemClickListener(item -> {
+            order = item.getItemId();
+            orderKeys.clear();
+            getPreferences(MODE_PRIVATE).edit().putInt("sort", order).apply();
             filter();
             list.setSelection(0);
-        }).show();
+            return true;
+        });
+        options.show();
+    }
+
+    private String orderLabel(int i) {
+        return tab == 2 && i == 2 ? "Default" : SORTS[i];
+    }
+
+    private String label(Object item) {
+        if (item instanceof Catalog.Paper p) return order == 1 ? p.authors : title(p.title);
+        OfflineShelf.Copy copy = (OfflineShelf.Copy) item;
+        return order == 1 ? copy.authors : title(copy.title);
+    }
+
+    private void indexPapers() {
+        sort.setText(getString(R.string.sort_label, orderLabel(order)));
+        sort.setContentDescription("Sort papers by " + orderLabel(order));
+        if (order == 2) {
+            indexed.letters(Collections.emptyList());
+            return;
+        }
+        for (Object item : papers.items) orderKeys.computeIfAbsent(item, it -> LetterIndex.key(label(it)));
+        papers.items.sort(Comparator.comparing(orderKeys::get));
+        indexed.letters(new LetterIndex(papers.items, orderKeys::get));
     }
 
     private static boolean matches(String[] terms, String value) {
@@ -360,12 +457,15 @@ public final class MainActivity extends Screen {
             style(tabs.get(i), tab == i ? LIGHT : 0x00000000, 16);
             tabs.get(i).setTextColor(tab == i ? BLUE : MUTED);
         }
-        collection.setVisibility(tab == 2 ? View.GONE : View.VISIBLE);
+        menu.setVisibility(tab == 2 ? View.GONE : View.VISIBLE);
+        collection.setVisibility(tab == 2 ? View.INVISIBLE : View.VISIBLE);
         String label = null;
         for (Catalog.Folder item : library.catalog.folders) if (folder.equals(item.id)) label = item.name;
-        if (label == null) folder = "";
+        if (label == null && !library.incomplete) folder = "";
         collection.setText(label == null ? "Collections" : label);
         String[] terms = query.trim().isEmpty() ? new String[0] : Catalog.normalize(query.trim()).split("\\s+");
+        CollectionTree tree = tab == 2 ? null : new CollectionTree(library.catalog, tab == 1, terms);
+        drawer.bind(tree, folder);
         papers.items.clear();
         if (tab == 2) {
             for (OfflineShelf.Copy copy : library.copies) {
@@ -373,10 +473,10 @@ public final class MainActivity extends Screen {
             }
         } else {
             for (Catalog.Paper p : library.catalog.papers) {
-                if (tab == 1 && !p.favorite || !folder.isEmpty() && !p.folderIds.contains(folder)) continue;
-                if (matches(terms, p.searchText)) papers.items.add(p);
+                if ((folder.isEmpty() || p.folderIds.contains(folder)) && tree.matches(p)) papers.items.add(p);
             }
         }
+        indexPapers();
         int size = papers.getCount();
         int unit = tab == 2 ? R.plurals.pdfs : R.plurals.papers;
         count.setText(getResources().getQuantityString(unit, size, size));
@@ -462,6 +562,11 @@ public final class MainActivity extends Screen {
                 else library.save(paper, file);
             }));
         }
+        gap(panel, 12);
+        panel.addView(button("Add to Home screen", false, () -> {
+            dialog.dismiss();
+            PaperShortcut.pin(this, library, paper);
+        }));
         if (!paper.doi.isEmpty()) paragraph(panel, "DOI  " + paper.doi);
         if (!paper.tags.isEmpty()) paragraph(panel, paper.tags);
         if (!paper.abstractText.isEmpty()) {

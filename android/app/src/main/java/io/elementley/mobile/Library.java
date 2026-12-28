@@ -1,7 +1,10 @@
 package io.elementley.mobile;
 
+import android.app.AlertDialog;
 import android.app.Application;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -443,9 +446,50 @@ public final class Library extends Application {
         return null;
     }
 
+    boolean askBeforeDownload() {
+        return getSharedPreferences("library", MODE_PRIVATE).getBoolean("askBeforeDownload", true);
+    }
+
+    void setAskBeforeDownload(boolean value) {
+        getSharedPreferences("library", MODE_PRIVATE).edit().putBoolean("askBeforeDownload", value).apply();
+    }
+
+    private interface DownloadAction { void accept(File verified) throws Exception; }
+
+    private void fetch(String digest, String title, String label, DownloadAction action) {
+        MainActivity host = screen;
+        Dav account = dav;
+        if (host == null || host.isFinishing() || host.isDestroyed() || progress != null) return;
+        if (account == null) {
+            error = "Sign in again to download PDFs.";
+            host.showProgress();
+            return;
+        }
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        Network active = manager.getActiveNetwork();
+        if (askBeforeDownload()) {
+            if (AnnotationSync.eligible(manager, active)) {
+                run(files, label, () -> action.accept(new WifiDownload(manager, active)
+                        .fetch(account, digest, temporary)));
+                return;
+            }
+            new AlertDialog.Builder(host).setTitle("Download without Wi-Fi?")
+                    .setMessage("This PDF may use mobile data. Download it once?" +
+                            (title.isEmpty() ? "" : "\n\n" + title))
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Download once", (dialog, which) -> {
+                        if (host != screen || host.isFinishing() || host.isDestroyed()
+                                || account != dav || saved(digest) != null) return;
+                        run(files, label, () -> action.accept(account.download(digest, temporary)));
+                    }).show();
+            return;
+        }
+        run(files, label, () -> action.accept(account.download(digest, temporary)));
+    }
+
     void save(Catalog.Paper paper, Catalog.Attachment file) {
-        run(files, "Saving PDF offline…", () -> {
-            File download = dav.download(file.digest, temporary);
+        if (saved(file.digest) != null) return;
+        fetch(file.digest, file.name.isEmpty() ? paper.title : file.name, "Saving PDF offline…", download -> {
             try {
                 shelf.save(download, paper, file);
             } finally {
@@ -469,22 +513,24 @@ public final class Library extends Application {
 
     void open(String digest, String title, String attachmentId) {
         OfflineShelf.Copy copy = saved(digest);
+        if (copy == null) {
+            fetch(digest, title, "Opening PDF…", pdf -> openReader(pdf, digest, title, attachmentId, true));
+            return;
+        }
         run(files, "Opening PDF…", () -> {
-            File pdf;
-            if (copy == null) {
-                pdf = dav.download(digest, temporary);
-            } else {
-                pdf = copy.pdf;
-                if (!Dav.sha256(pdf).equals(digest)) {
-                    throw new IOException("This offline copy is damaged. Remove it and save the PDF again.");
-                }
+            if (!Dav.sha256(copy.pdf).equals(digest)) {
+                throw new IOException("This offline copy is damaged. Remove it and save the PDF again.");
             }
-            Intent request = new Intent(this, ReaderActivity.class)
-                    .putExtra("name", pdf.getName()).putExtra("digest", digest)
-                    .putExtra("title", title).putExtra("attachment", attachmentId)
-                    .putExtra("temporary", copy == null);
-            ui.post(() -> reader = request);
+            openReader(copy.pdf, digest, title, attachmentId, false);
         });
+    }
+
+    private void openReader(File pdf, String digest, String title, String attachmentId, boolean transientFile) {
+        Intent request = new Intent(this, ReaderActivity.class)
+                .putExtra("name", pdf.getName()).putExtra("digest", digest)
+                .putExtra("title", title).putExtra("attachment", attachmentId)
+                .putExtra("temporary", transientFile);
+        ui.post(() -> reader = request);
     }
 
     File readerFile(Intent request) throws IOException {

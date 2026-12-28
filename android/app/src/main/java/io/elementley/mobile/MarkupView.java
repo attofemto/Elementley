@@ -1,6 +1,5 @@
 package io.elementley.mobile;
 
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -10,6 +9,8 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.widget.OverScroller;
+import android.util.SparseArray;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,12 +29,15 @@ final class MarkupView extends View {
     private final RectF screen = new RectF();
     private final GestureDetector gestures;
     private final ScaleGestureDetector pinch;
-    private final List<Overlay> marks = new ArrayList<>();
-    private Bitmap image;
-    private float zoom = 1, offsetX, offsetY;
-    private int anchor = -1;
-    private boolean placePage;
-    private boolean fullPage;
+    private final OverScroller scroller;
+    private final SparseArray<List<Overlay>> marks = new SparseArray<>();
+    private List<JSONObject> notes = Collections.emptyList();
+    private PageStrip strip;
+    private PdfPageCache cache;
+    private int[] window = {};
+    private int count, active = -1, anchor = -1;
+    private int lastX, lastY;
+    private boolean braking, multiTouch, waitingForSize;
     boolean editable;
     PageSpace space;
     Tool tool = Tool.READ;
@@ -42,11 +46,15 @@ final class MarkupView extends View {
     MarkupView(ReaderActivity reader) {
         super(reader);
         this.reader = reader;
+        scroller = new OverScroller(reader);
         setClickable(true);
         setBackgroundColor(0xffe1e8f4);
         pinch = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector d) {
-                zoomAt(zoom * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                if (strip != null) {
+                    strip.zoomAt(strip.zoom * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                    moved();
+                }
                 return true;
             }
         });
@@ -54,15 +62,19 @@ final class MarkupView extends View {
             @Override public boolean onDown(MotionEvent e) { return true; }
 
             @Override public void onLongPress(MotionEvent e) {
-                if (editable && tool == Tool.READ && beginSelection(e)) {
+                if (!braking && !multiTouch && tool == Tool.READ && beginSelection(e)) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 }
             }
 
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (tool != Tool.READ) return true;
-                for (Overlay mark : marks) {
-                    if (!mark.message.isEmpty() && bounds(mark.box).contains(e.getX(), e.getY())) {
+                if (braking || multiTouch || tool != Tool.READ || strip == null) return true;
+                int index = strip.hit(e.getX(), e.getY());
+                PdfPageCache.Entry entry = cache.get(index);
+                if (entry == null || entry.space == null) return performClick();
+                RectF rect = rectFor(index);
+                for (Overlay mark : overlays(index, entry.space)) {
+                    if (!mark.message.isEmpty() && bounds(mark.box, entry.space, rect).contains(e.getX(), e.getY())) {
                         reader.showComment(mark.message);
                         return true;
                     }
@@ -71,60 +83,161 @@ final class MarkupView extends View {
             }
 
             @Override public boolean onDoubleTap(MotionEvent e) {
-                fullPage = zoom > 1.01f;
-                zoomAt(fullPage ? 1 : Math.max(2.4f, widthZoom()), e.getX(), e.getY());
+                if (braking || strip == null) return true;
+                if (strip.zoom > 1.01f) {
+                    int hit = strip.hit(e.getX(), e.getY());
+                    int index = hit < 0 ? strip.current : hit;
+                    strip.zoomAt(1, e.getX(), e.getY());
+                    strip.jump(index);
+                } else strip.zoomAt(Math.max(2.4f, strip.widthZoom()), e.getX(), e.getY());
+                moved();
                 return true;
             }
 
             @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                if (zoom > 1 && !pinch.isInProgress()) {
-                    offsetX -= dx;
-                    offsetY -= dy;
-                    invalidate();
+                if (strip != null && !multiTouch && !pinch.isInProgress()) {
+                    strip.move(-dx, -dy);
+                    moved();
                 }
                 return true;
             }
 
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (target.width() > getWidth() + 1 || a == null || Math.abs(vx) < Math.abs(vy)
-                        || Math.abs(a.getX() - b.getX()) < reader.dp(50)) return false;
-                reader.turn(vx < 0 ? 1 : -1);
+                if (strip == null || multiTouch || pinch.isInProgress() || a == null) return false;
+                boolean fits = strip.width(strip.current) <= getWidth() + 1;
+                float dx = b.getX() - a.getX(), dy = b.getY() - a.getY();
+                if (fits && Math.abs(vx) > Math.abs(vy) && Math.abs(dx) > Math.abs(dy)
+                        && Math.abs(dx) >= reader.dp(50)) {
+                    reader.turn(vx < 0 ? 1 : -1);
+                    return true;
+                }
+                // The scroller supplies deltas. PageStrip owns the document bounds,
+                // even while more accurate page sizes arrive during the glide.
+                lastX = lastY = 0;
+                scroller.fling(0, 0, fits ? 0 : Math.round(vx), Math.round(vy),
+                        -1000000, 1000000, -1000000, 1000000);
+                postInvalidateOnAnimation();
                 return true;
             }
         });
     }
 
-    private float widthZoom() {
-        if (image == null || getHeight() == 0) return 1f;
-        return ReadingScale.widthZoom(getWidth(), getHeight(), image.getWidth(), image.getHeight());
+    void stop() { scroller.forceFinished(true); }
+
+    @Override public void computeScroll() {
+        if (strip == null || !scroller.computeScrollOffset()) return;
+        int x = scroller.getCurrX(), y = scroller.getCurrY();
+        int center = strip.current;
+        float oldTop = strip.top(center), oldLeft = strip.left(center);
+        strip.move(x - lastX, y - lastY);
+        if (strip.current == center && strip.top(center) == oldTop && strip.left(center) == oldLeft
+                && (x != lastX || y != lastY)) {
+            stop();
+            return;
+        }
+        lastX = x;
+        lastY = y;
+        moved();
+        if (!scroller.isFinished()) postInvalidateOnAnimation();
     }
 
-    private void zoomAt(float value, float x, float y) {
-        float updated = Math.max(1f, Math.min(5f, value));
-        offsetX += (x - getWidth() / 2f - offsetX) * (1 - updated / zoom);
-        offsetY += (y - getHeight() / 2f - offsetY) * (1 - updated / zoom);
-        zoom = updated;
+    @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+        if (strip != null && w > 0 && h > 0) {
+            stop();
+            strip.viewport(w, h);
+        }
+    }
+
+    void open(PdfPageCache cache, int pages) {
+        this.cache = cache;
+        count = pages;
+        strip = new PageStrip(pages, reader.dp(8));
+        strip.viewport(getWidth(), getHeight());
+    }
+
+    void jump(int index) {
+        stop();
+        anchor = -1;
+        tool = Tool.READ;
+        selection = Collections.emptyList();
+        strip.jump(index);
+        waitingForSize = true;
+        requestPages();
+        cacheChanged();
+        activate(index);
+    }
+
+    private void moved() {
+        waitingForSize = false;
+        if (window[0] != strip.current) requestPages();
+        if (active != strip.current) activate(strip.current);
         invalidate();
+    }
+
+    private void requestPages() {
+        int center = strip.current;
+        int direction = window.length == 0 || center >= window[0] ? 1 : -1;
+        int first = Math.max(0, center - 2), last = Math.min(count - 1, center + 2);
+        window = new int[last - first + 1];
+        window[0] = center;
+        int n = 1;
+        for (int step = 1; step <= 2; step++) {
+            int delta = direction * step;
+            if (center + delta >= first && center + delta <= last) window[n++] = center + delta;
+            if (center - delta >= first && center - delta <= last) window[n++] = center - delta;
+        }
+        cache.request(window);
+    }
+
+    void cacheChanged() {
+        for (int index : window) {
+            PdfPageCache.Entry entry = cache.get(index);
+            if (entry.bitmap != null) {
+                strip.size(index, entry.bitmap.getWidth(), entry.bitmap.getHeight());
+                if (waitingForSize && index == window[0]) {
+                    strip.jump(index);
+                    waitingForSize = false;
+                }
+            }
+        }
+        if (strip.current != window[0]) moved();
+        PdfPageCache.Entry entry = cache.get(active);
+        if (entry != null && (space != entry.space || entry.renderFailed || entry.textFailed)) activate(active);
+        invalidate();
+    }
+
+    private void activate(int index) {
+        if (active != index) selection = Collections.emptyList();
+        active = index;
+        reader.visiblePage(index, cache.get(index));
+    }
+
+    private final RectF drawing = new RectF();
+
+    private RectF rectFor(int i) {
+        float x = strip.left(i), y = strip.top(i);
+        drawing.set(x, y, x + strip.width(i), y + strip.height(i));
+        return drawing;
+    }
+
+    private boolean targetPage(MotionEvent e) {
+        if (strip == null) return false;
+        int index = strip.hit(e.getX(), e.getY());
+        if (index == -1) return false;
+        PdfPageCache.Entry entry = cache.get(index);
+        if (entry == null || entry.space == null || entry.readOnly) return false;
+        if (active != index) activate(index);
+        target.set(rectFor(index));
+        return editable;
     }
 
     void reset(Tool next) {
+        stop();
         anchor = -1;
         tool = next;
         selection = Collections.emptyList();
+        if (next == Tool.READ && strip != null && active != strip.current) activate(strip.current);
         reader.updateTools();
-        invalidate();
-    }
-
-    void loading() {
-        space = null;
-        marks.clear();
-        editable = false;
-        reset(Tool.READ);
-    }
-
-    void display(Bitmap bitmap) {
-        image = bitmap;
-        placePage = true;
         invalidate();
     }
 
@@ -139,7 +252,7 @@ final class MarkupView extends View {
     }
 
     private boolean beginSelection(MotionEvent e) {
-        if (space == null || !target.contains(e.getX(), e.getY())) return false;
+        if (!targetPage(e)) return false;
         anchor = word(e, false);
         if (anchor < 0) return false;
         tool = Tool.HIGHLIGHT;
@@ -151,14 +264,24 @@ final class MarkupView extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_CANCEL) anchor = -1;
+        if (action == MotionEvent.ACTION_DOWN) {
+            braking = !scroller.isFinished();
+            multiTouch = false;
+            stop();
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            multiTouch = true;
+            stop();
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            anchor = -1;
+            stop();
+        }
         if (editable && tool != Tool.READ) {
             if (action == MotionEvent.ACTION_POINTER_DOWN) {
                 reset(Tool.READ);
                 return true;
             }
             if (tool == Tool.COMMENT) {
-                if (action == MotionEvent.ACTION_UP && target.contains(event.getX(), event.getY())) {
+                if (action == MotionEvent.ACTION_UP && targetPage(event)) {
                     reader.comment(space.x(u(event), v(event)), space.y(u(event), v(event)));
                 }
                 return true;
@@ -202,9 +325,17 @@ final class MarkupView extends View {
         }
     }
 
-    void showMarks(List<JSONObject> notes, int page) {
+    void showMarks(List<JSONObject> notes) {
+        this.notes = notes;
         marks.clear();
-        if (space == null) return;
+        invalidate();
+    }
+
+    private List<Overlay> overlays(int page, PageSpace space) {
+        List<Overlay> result = marks.get(page);
+        if (result != null) return result;
+        result = new ArrayList<>();
+        marks.put(page, result);
         for (JSONObject note : notes) {
             if (note.optInt("page", -1) != page) continue;
             boolean pin = "note".equals(note.optString("type"));
@@ -227,10 +358,10 @@ final class MarkupView extends View {
                     y2 = Math.max(y2, y);
                 }
                 PageSpace.Box box = space.clip(new PageSpace.Box(x1, y1, x2, y2));
-                if (box != null) marks.add(new Overlay(box, pin, color, note.optString("text")));
+                if (box != null) result.add(new Overlay(box, pin, color, note.optString("text")));
             }
         }
-        invalidate();
+        return result;
     }
 
     private static int channel(JSONArray rgb, int index, int fallback) {
@@ -238,7 +369,7 @@ final class MarkupView extends View {
         return Math.max(0, Math.min(255, (int) Math.round(255 * rgb.optDouble(index, fallback / 255.0))));
     }
 
-    private RectF bounds(PageSpace.Box box) {
+    private RectF bounds(PageSpace.Box box, PageSpace space, RectF target) {
         screen.set(target.left + target.width() * space.u(box.left, box.top),
                 target.top + target.height() * space.v(box.left, box.top),
                 target.left + target.width() * space.u(box.right, box.bottom),
@@ -248,28 +379,29 @@ final class MarkupView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (image == null || getWidth() == 0 || getHeight() == 0) return;
-        if (placePage) {
-            // Landscape starts at the top of a readable page. Keep the whole-page
-            // preference after a double tap, including subsequent page turns.
-            zoom = !fullPage && getWidth() > getHeight() ? widthZoom() : 1f;
-            offsetX = 0;
-            offsetY = Float.MAX_VALUE;
-            placePage = false;
+        if (strip == null || getWidth() == 0 || getHeight() == 0) return;
+        for (int i : window) {
+            RectF rect = rectFor(i);
+            if (rect.bottom <= 0 || rect.top >= getHeight()) continue;
+            PdfPageCache.Entry entry = cache.get(i);
+            paint.setColor(Color.WHITE);
+            if (entry.bitmap == null) {
+                canvas.drawRect(rect, paint);
+                paint.setColor(0xff42567b);
+                paint.setTextSize(reader.dp(14));
+                String label = (entry.renderFailed ? "Cannot display page " : "Loading page ") + (i + 1);
+                canvas.drawText(label, (getWidth() - paint.measureText(label)) / 2,
+                        (Math.max(0, rect.top) + Math.min(getHeight(), rect.bottom)) / 2, paint);
+            } else {
+                canvas.drawBitmap(entry.bitmap, null, rect, paint);
+                if (entry.space != null) drawMarks(canvas, i, entry.space, rect);
+            }
         }
-        float scale = zoom * Math.min(getWidth() / (float) image.getWidth(), getHeight() / (float) image.getHeight());
-        float width = image.getWidth() * scale, height = image.getHeight() * scale;
-        float limitX = Math.max(0, (width - getWidth()) / 2f);
-        float limitY = Math.max(0, (height - getHeight()) / 2f);
-        offsetX = Math.min(limitX, Math.max(-limitX, offsetX));
-        offsetY = Math.min(limitY, Math.max(-limitY, offsetY));
-        float x = (getWidth() - width) / 2f + offsetX, y = (getHeight() - height) / 2f + offsetY;
-        target.set(x, y, x + width, y + height);
-        paint.setColor(Color.WHITE);
-        canvas.drawBitmap(image, null, target, paint);
-        if (space == null) return;
-        for (Overlay overlay : marks) {
-            RectF box = bounds(overlay.box);
+    }
+
+    private void drawMarks(Canvas canvas, int index, PageSpace space, RectF rect) {
+        for (Overlay overlay : overlays(index, space)) {
+            RectF box = bounds(overlay.box, space, rect);
             paint.setColor(overlay.color);
             if (overlay.pin) {
                 canvas.drawRoundRect(box, 3, 3, paint);
@@ -281,6 +413,8 @@ final class MarkupView extends View {
             } else canvas.drawRect(box, paint);
         }
         paint.setColor(0x754184eb);
-        for (PageSpace.Box line : selection) canvas.drawRect(bounds(line), paint);
+        if (index == active) {
+            for (PageSpace.Box line : selection) canvas.drawRect(bounds(line, space, rect), paint);
+        }
     }
 }

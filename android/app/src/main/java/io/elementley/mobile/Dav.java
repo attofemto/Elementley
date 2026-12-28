@@ -114,16 +114,21 @@ public final class Dav {
         authorization = Credentials.basic(username, password, UTF_8);
     }
 
-    private Dav(Dav source, OkHttpClient bound) {
+    private Dav(Dav source, OkHttpClient bound, boolean publishAllowed) {
         root = source.root;
         authorization = source.authorization;
         client = bound.newBuilder().followRedirects(false).followSslRedirects(false).build();
-        canPublish = true;
+        canPublish = publishAllowed;
     }
 
     /** One network-bound client and remote snapshot per serial Wi-Fi upload job. */
     Dav withClient(OkHttpClient bound) {
-        return new Dav(this, bound);
+        return new Dav(this, bound, true);
+    }
+
+    /** Download a single PDF on a selected route with the normal read-only policy. */
+    File downloadVia(OkHttpClient bound, String digest, File temporaryDir) throws IOException {
+        return new Dav(this, bound, false).download(digest, temporaryDir);
     }
 
     private HttpUrl url(String path) {

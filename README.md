@@ -12,7 +12,7 @@ Both views use a fictional demo library.
 
 ## Read on Android
 
-Install the [Android APK](dist/Elementley-0.2.2-android.apk) on Android 8 or later. Install version 0.2.2 over your current release to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
+Install the [Android APK](dist/Elementley-0.2.3-android.apk) on Android 8 or later. Install version 0.2.3 over your current release to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
 
 1. In Elementley on Android, paste the HTTPS **Sync folder URL** from the Windows settings. For a Nextcloud share link, leave **Username** blank and enter the share password. For an account WebDAV URL, use your username and app password.
 2. Tap **Connect to Nextcloud**. Once Nextcloud verifies the library, Elementley encrypts the connection details and password on your phone using Android Keystore. The library opens immediately. Browse, search and open available PDFs while more papers, collections and notes appear. The progress bar counts changes, which can include many papers or just one edit.
@@ -21,9 +21,16 @@ Install the [Android APK](dist/Elementley-0.2.2-android.apk) on Android 8 or lat
 
 **Pause** stops the transfer and **Resume** continues with the verified changes already on your phone. The app retries temporary connection problems. If Android stops Elementley, reopen it to resume the initial load. Editing becomes available when the full library history has been checked. Use the refresh arrow for later changes from the desktop. On a private network, the phone needs access to Nextcloud when connecting or opening an online PDF.
 
+### Browse and open papers on Android
+
+- Tap **☰** or **Collections**, or swipe in from the left. Expand a branch with its chevron. Picking a collection includes papers from its subcollections. **All collections** clears the filter.
+- Drag along the letters on the right to jump through visible collections or papers. The large letter shows your position. Tap **Title A–Z** to change to **Author A–Z** or **Newest first**. Elementley remembers your choice. The letter index appears for alphabetical lists with more than one initial.
+- Tap a paper and choose **Add to Home screen**, then confirm with your launcher. The shortcut opens the main PDF if available, or the paper details. The paper title will be visible on your home screen. Choose **Make available offline** separately to keep the PDF on your phone.
+- Under **⋮ → Settings**, **Ask before downloading PDFs without Wi-Fi** is on by default. **Download once** allows just that download. This applies when opening or saving a PDF, including from shortcuts. Saved files open without a prompt.
+
 ### Full-screen reading
 
-Turn the phone sideways to read at screen width. Drag vertically to read down the page. Double-tap to see the whole page or zoom in again. Pinch to adjust zoom. Swipe sideways between pages at page width or smaller, or tap once and use the arrows. Tap an existing note to read it. Swipe inward from the screen edge to reveal Android navigation.
+Turn the phone sideways to read at screen width. Drag or flick vertically to scroll continuously through page breaks in either direction. Touch the paper to stop a glide. Double-tap to see the whole page or zoom in again. Pinch to adjust zoom. Swipe sideways between pages at page width or smaller, or tap once and use the arrows. Tap an existing note to read it. Swipe inward from the screen edge to reveal Android navigation.
 
 New offline downloads remember which paper and attachment you chose, even when other entries use the same PDF. An older download may ask you to confirm its paper or offer read-only access. Open the intended file from **Library** to edit it. There is still only one local download of identical PDF content.
 

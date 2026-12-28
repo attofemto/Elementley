@@ -42,9 +42,12 @@ public final class AnnotationSync extends JobService {
         return scheduler.schedule(job.build()) == JobScheduler.RESULT_SUCCESS;
     }
 
-    private static boolean eligible(ConnectivityManager manager, Network network) {
+    static boolean eligible(ConnectivityManager manager, Network network) {
         if (network == null || !network.equals(manager.getActiveNetwork())) return false;
-        NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+        return wifi(manager.getNetworkCapabilities(network));
+    }
+
+    static boolean wifi(NetworkCapabilities caps) {
         return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 && !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
     }

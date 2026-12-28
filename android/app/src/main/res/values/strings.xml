@@ -1,4 +1,7 @@
 <resources>
+    <string name="ask_for_wifi">Ask before downloading PDFs without Wi-Fi</string>
+    <string name="collection_count">All collections   ·   %1$d</string>
+    <string name="sort_label">%1$s ▾</string>
     <string name="page_count">%1$d  /  %2$d</string>
     <plurals name="papers">
         <item quantity="one">%d paper</item>
