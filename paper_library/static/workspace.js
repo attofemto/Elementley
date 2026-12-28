@@ -172,6 +172,10 @@ export function renderSettings(settings, target, update, reloadLibrary) {
         <label class="wide">OCR languages<span class="setting-hint">Use Tesseract language codes joined by +, such as eng+ces.</span><input name="ocr_languages" value="${escape(settings.ocr_languages || "eng")}"></label>
       </div></section>
       <section class="panel"><h2>Nextcloud WebDAV</h2><div class="stack">
+        <div>
+          <label><input type="checkbox" name="mirror_documents" aria-describedby="mirror-documents-hint" ${settings.mirror_documents !== false ? "checked" : ""}> Keep all documents offline on this PC</label>
+          <span id="mirror-documents-hint" class="setting-hint">Turn this off to download files when you open them. Existing local copies stay on this PC. Metadata and annotations still sync, and local files still upload. Full-text search covers only PDFs indexed on this PC.</span>
+        </div>
         <label>Sync folder URL<span class="setting-hint">Paste a writable Nextcloud share link or the WebDAV URL for a dedicated folder in your account.</span><input name="webdav_url" type="url" value="${escape(settings.webdav_url)}" placeholder="https://cloud.example.org/s/…"></label>
         <div class="form-grid">
           ${field("Username (WebDAV accounts)", "webdav_username", settings.webdav_username, 'autocomplete="username"')}
@@ -196,6 +200,7 @@ export function renderSettings(settings, target, update, reloadLibrary) {
     const body = Object.fromEntries([...data].filter(([key, value]) => key !== "webdav_password" || value !== "").map(([key, value]) => [key, String(value).trim()]));
     body.recycle_inbox = data.has("recycle_inbox");
     body.auto_mark_read = data.has("auto_mark_read");
+    body.mirror_documents = data.has("mirror_documents");
     const shortcut = body.shortcut;
     if (shortcut && !/^(?:(?:Ctrl|Alt|Shift|Meta)\+)+[A-Z0-9]$/i.test(shortcut)) throw new Error("Enter a shortcut such as Ctrl+Shift+Y.");
     const modifiers = shortcut.toLowerCase().split("+").slice(0, -1);

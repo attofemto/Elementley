@@ -42,7 +42,7 @@ CITATION_STYLES = {
 DEFAULT_SETTINGS = {
     "template": DEFAULT_TEMPLATE, "ocr_languages": "eng", "citation_style": "apa",
     "shortcut": "Ctrl+Shift+Y", "webdav_url": "", "webdav_username": "", "recycle_inbox": False,
-    "auto_mark_read": False,
+    "auto_mark_read": False, "mirror_documents": True,
     "pdf_default_layout": "single", "pdf_default_zoom_mode": "fixed", "pdf_default_zoom_percent": "100",
 }
 WINDOWS_NAMES = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
@@ -356,11 +356,12 @@ class Library:
         unknown = set(updates) - set(settings)
         if unknown:
             raise ValueError("Unknown settings: " + ", ".join(sorted(unknown)))
+        switches = {"recycle_inbox": "Recycle", "auto_mark_read": "Automatic mark-as-read",
+                    "mirror_documents": "Download all documents"}
         for field, value in updates.items():
-            if field in {"recycle_inbox", "auto_mark_read"}:
+            if field in switches:
                 if type(value) is not bool:
-                    label = "Recycle" if field == "recycle_inbox" else "Automatic mark-as-read"
-                    raise ValueError(f"{label} setting must be on or off")
+                    raise ValueError(f"{switches[field]} setting must be on or off")
             elif not isinstance(value, str) or len(value) > 2048:
                 raise ValueError("Settings values must be text")
         settings.update(updates)
@@ -456,6 +457,7 @@ class Library:
             except FileExistsError:
                 if digest_file(dst_path) != digest:
                     raise ValueError("Stored file failed checksum verification")
+            self.store.complete_downloads({digest})
             return digest
         finally:
             stage.unlink(missing_ok=True)
@@ -553,6 +555,8 @@ class Library:
                           if a.get("base") == digest and is_pdf_attachment(a) and a.get("role") != "supplement"), None)
             if prior:
                 self.require_editable_article(prior["article"])
+                if self.store.index_profile(digest) is None:
+                    self.index_pdf(digest)
                 self.materialize(prior["id"])
                 if collection:
                     self.member(collection, prior["article"], True)
@@ -623,7 +627,7 @@ class Library:
             digest = digest_file(source)
             with self.store.lock:
                 main = self._existing_main_pdf(article, digest)
-                if main:
+                if main and not self.store.is_deferred(digest):
                     self.materialize(main["id"])
                     return main["id"]
             self.store_file(source, expected=digest)
@@ -674,6 +678,10 @@ class Library:
                 if not prior and existing and (existing.get("base") or existing["conflicts"]):
                     raise ValueError("This supplementary file already has a different managed revision")
             if prior:
+                if self.store.is_deferred(digest):
+                    self.store_file(source, expected=digest)
+                    if is_pdf:
+                        self.index_pdf(digest)
                 self.materialize(prior["id"])
                 return prior["id"]
             self.store_file(source, expected=digest)
@@ -709,6 +717,13 @@ class Library:
             self.warnings.pop(f"ocr:{digest}", None)
         index_version = profile if not parsed["warnings"] else f"{profile}:partial"
         self.store.index(digest, parsed["pages"], index_version)
+
+    def downloaded_pdf_index(self, digest, attachment):
+        ocr = self.store.setting("ocr_languages", DEFAULT_SETTINGS["ocr_languages"])
+        profile = text_index_profile(ocr)
+        previous = self.store.index_profile(digest)
+        if previous not in (profile, f"{profile}:partial"):
+            return DeferredIndex(digest, ocr, profile, f"pdf:{attachment}", previous)
 
     def _deferred_index_current(self, job):
         if (job.digest in self.pending_object_repairs()
@@ -760,7 +775,9 @@ class Library:
         rows = attachments if attachments is not None else self.store.entities("attachment", include_versions=True)
         return self.describe_article(record, [row for row in rows if row.get("article") == key])
 
-    def describe_article(self, record, rows):
+    def describe_article(self, record, rows, deferred=None):
+        if deferred is None:
+            deferred = self.store.deferred_objects()
         record = {**record, "field_versions": record["field_versions"].copy()}
         record.setdefault("trashed", False)
         record["field_versions"].setdefault("trashed", [])
@@ -779,6 +796,7 @@ class Library:
         record["attachments"] = [
             {"id": row["id"], "name": row.get("name"), "base": row["base"],
              "base_versions": row["field_versions"]["base"], "readonly": bool(row["conflicts"]),
+             "available_offline": row["base"] not in deferred,
              "role": "main" if row is main else "supplement", "is_pdf": is_pdf_attachment(row)}
             for row in rows
         ]
@@ -851,11 +869,14 @@ class Library:
                 self.readonly_by_digest[digest] = read_only(PdfReader(stream))
         return self.readonly_by_digest[digest]
 
-    def attachment_state(self, attachment):
+    def attachment_state(self, attachment, *, allow_deferred=False):
         row = self.store.entity("attachment", attachment)
         if not row or not row.get("base") or not is_pdf_attachment(row):
             raise LookupError("PDF attachment is unavailable")
         data, revision = self._pdf_projection_annotations(row)
+        if allow_deferred and self.store.is_deferred(row["base"]):
+            # Synced notes can be read before the PDF's permissions or embedded notes are known.
+            return row, data, None, revision, True
         base = self.verified_object(row["base"])
         base_annotations = [a for a in data if a.get("type")]
         readonly = self._base_readonly(row["base"], base)
@@ -905,9 +926,10 @@ class Library:
                 raise LookupError("Unknown article")
             managed = self.store.setting("managed")
             projections = self.store.records("projections")
+            deferred = self.store.deferred_objects()
             candidates = [(row, projections.get(f"pdf:{row['id']}"))
                           for row in self.store.entities("attachment", include_versions=True)
-                          if row.get("article") == article]
+                          if row.get("article") == article and row.get("base") not in deferred]
         root = Path(managed).resolve()
         files = {}
         for row, projection in candidates:
@@ -971,7 +993,7 @@ class Library:
                 raise LookupError("Attachment is unavailable")
             return self.materialize(attachment), attachment_name(row.get("name")), is_pdf_attachment(row)
 
-    def attachment_revision_path(self, attachment, digest):
+    def require_pdf_revision(self, attachment, digest):
         with self.store.lock:
             row = self.store.entity("attachment", attachment)
             if not row or not is_pdf_attachment(row):
@@ -979,6 +1001,10 @@ class Library:
             history = self.store.values.get(("attachment", attachment), {})
             if not any(value == digest for _, value in history.get("base", [])):
                 raise LookupError("This PDF revision does not belong to the attachment")
+
+    def attachment_revision_path(self, attachment, digest):
+        with self.store.lock:
+            self.require_pdf_revision(attachment, digest)
             path = self.store.blob(digest)
             if not path.is_file():
                 raise LookupError("This PDF revision is unavailable")
@@ -1319,6 +1345,22 @@ class Library:
         versions = row["field_versions"]
         return bool(set(versions["merged_into"]).intersection(versions["trashed"]))
 
+    def merge_downloads(self, primary, sources, choices, expected_token):
+        """Return only selected remote files. The merge rechecks the preview after transfer."""
+        sources = self._merge_source_ids(primary, sources)
+        with self.store.lock:
+            deferred = self.store.deferred_objects()
+            if not deferred or all(self._already_merged(primary, source) for source in sources):
+                return []
+            preview = self._article_merge_plan(primary, sources)[0]
+            if preview["token"] != expected_token:
+                raise MetadataChanged({}, "The selected papers changed. Preview the merge again.")
+            files = preview["attachments"]
+            if not choices.keys() <= {file["id"] for file in files}:
+                raise ValueError("Choose files from the merge preview")
+            return [file for file in files if file["base"] in deferred
+                    and choices.get(file["id"], file["action"]) != "skip"]
+
     def merge_articles(self, primary, sources, choices, expected_token):
         sources = self._merge_source_ids(primary, sources)
         if (not isinstance(expected_token, str) or not DIGEST.fullmatch(expected_token)
@@ -1334,8 +1376,9 @@ class Library:
                 if all(self._already_merged(primary, source) for source in sources):
                     self.require_editable_article(primary)
                     counts["already_merged"] = True
+                    deferred = self.store.deferred_objects()
                     affected = {row["id"] for row in self.store.entities("attachment")
-                                if row.get("article") == primary and row.get("base")}
+                                if row.get("article") == primary and row.get("base") and row["base"] not in deferred}
                 else:
                     plan = self._article_merge_plan(primary, sources)
                     if plan[0]["token"] != expected_token:
@@ -1733,7 +1776,10 @@ class Library:
                     if record.get("kind") == "managed" and record.get("digest")}
         moves = []
         attachments = sorted(self.store.entities("attachment"), key=lambda a: a["id"])
+        deferred = self.store.deferred_objects()
         for row in attachments:
+            if row.get("base") in deferred:
+                continue
             old = records.get(f"pdf:{row['id']}")
             article = self.store.entity("article", row.get("article"))
             if (not old or not old.get("digest") or old.get("pending_digest") or not article or article.get("trashed") or article["conflicts"]
@@ -1764,6 +1810,7 @@ class Library:
                 repairs = {digest: self._object_repair_generations.get(digest, 0)
                            for digest in self.pending_object_repairs()}
                 attachment_ids = [row["id"] for row in self.store.entities("attachment")]
+                remote_only = self.store.deferred_objects()
             rebuilt, reindexed = set(), set()
             ocr = profile = None
             for attachment in attachment_ids:
@@ -1771,7 +1818,7 @@ class Library:
                     row = self.store.entity("attachment", attachment)
                     digest = row.get("base") if row else None
                     key = f"pdf:{attachment}"
-                    if not digest:
+                    if not digest or digest in remote_only:
                         self.warnings.pop(key, None)
                         continue
                     rebuild = digest in repairs

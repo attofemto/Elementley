@@ -41,7 +41,7 @@ from .migration import (
 )
 from .pdfs import inspect_pdf, managed_annotation_refs, normalize_doi, original_annotations, read_only, validate_annotation
 from .store import DIGEST, FIELDS, ID, normalize_library_timestamp, operation, stable_id
-from .sync import synchronize, webdav_connection
+from .sync import SyncError, fetch_attachment, synchronize, webdav_connection
 
 
 STATIC = Path(__file__).parent / "static"
@@ -223,6 +223,7 @@ def create_app(root=None, *, run_worker=True):
     pending_indexes = deque()
     indexes_ready = Condition()
     index_reconciliation = Lock()
+    download_locks = [Lock() for _ in range(32)]
     server_revision = secrets.token_hex(8)
     status_snapshot = None
     catalog_snapshot = None
@@ -234,6 +235,46 @@ def create_app(root=None, *, run_worker=True):
             return None
         account = f"{settings['webdav_username']}@{settings['webdav_url']}"
         return keyring.get_password(credential_service, account)
+
+    def ensure_downloaded(attachment, digest, *, pdf):
+        """Fetch only a previously accepted remote reference. Never hold the catalog lock over DAV."""
+        if not store.is_deferred(digest):
+            return
+        # Coalesce simultaneous PDF.js requests without serializing all file opens behind sync.
+        with download_locks[int(digest[:2], 16) % len(download_locks)]:
+            if not store.is_deferred(digest):
+                return
+            # Recover a verified file if the app stopped after the atomic rename but before the DB commit.
+            target = store.blob(digest)
+            if target.is_file() and library.managed_digest(target) == digest:
+                store.complete_downloads([digest])
+            else:
+                settings = library.settings()
+                try:
+                    password = credentials(settings)
+                except keyring.errors.KeyringError:
+                    raise HTTPException(503, "Windows credential storage is unavailable.") from None
+                if not password:
+                    raise HTTPException(503, "Connect to Nextcloud in Settings to download this file.")
+                try:
+                    fetch_attachment(store, settings["webdav_url"], settings["webdav_username"], password, digest,
+                                     file_hash=library.managed_digest, before_repair=library.queue_object_repair)
+                except SyncError as error:
+                    raise HTTPException(502, f"Could not download this file. {error}") from error
+        if pdf:
+            job = library.downloaded_pdf_index(digest, attachment)
+            if job and run_worker:
+                with indexes_ready:
+                    pending_indexes.appendleft(job)
+                    indexes_ready.notify()
+            elif job:
+                library.index_deferred_pdf(job)
+
+    def ensure_attachment(attachment, *, pdf_only=False):
+        row = store.entity("attachment", attachment)
+        if not row or not row.get("base") or (pdf_only and not is_pdf_attachment(row)):
+            raise LookupError("PDF attachment is unavailable" if pdf_only else "Attachment is unavailable")
+        ensure_downloaded(attachment, row["base"], pdf=is_pdf_attachment(row))
 
     def reconcile_in_background():
         # Keep job publication ordered without holding the library lock during the whole pass.
@@ -274,7 +315,7 @@ def create_app(root=None, *, run_worker=True):
                                  verify_commits=pending, file_hash=library.managed_digest,
                                  before_repair=library.queue_object_repair)
             store.mark_published(result["published"])
-            if result["downloaded"] or result["repaired"] or library.pending_object_repairs():
+            if result["downloaded"] or result.get("fetched") or result["repaired"] or library.pending_object_repairs():
                 if defer_indexes:
                     reconcile_in_background()
                 else:
@@ -329,7 +370,7 @@ def create_app(root=None, *, run_worker=True):
             for thread in threads:
                 thread.join(timeout=2)
 
-    app = FastAPI(title="Elementley", version="0.1.1", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.2", lifespan=lifespan)
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -421,7 +462,7 @@ def create_app(root=None, *, run_worker=True):
                 })
             return {"sync_state": library.sync_state, "last_sync": library.last_sync, "error": library.sync_error,
                     "library_id": store.library_id, "device_id": store.actor,
-                    "library_revision": f"{server_revision}:{revision}",
+                    "library_revision": f"{server_revision}:{revision}:{store.download_revision}",
                     "pdf_revision": f"{server_revision}:{store.pdf_revision}",
                     "search_revision": store.search_revision,
                     "imports": list(store.records("jobs").values()),
@@ -434,7 +475,7 @@ def create_app(root=None, *, run_worker=True):
     @app.post(API + "/sync")
     def sync_now():
         try:
-            return sync()
+            return sync(defer_indexes=run_worker)
         except Exception as error:
             raise HTTPException(502, str(error)) from error
 
@@ -583,13 +624,14 @@ def create_app(root=None, *, run_worker=True):
             attachments = current["attachments"]
             snippets = store.snippets(query, digests={file["base"] for key in eligible for file in attachments.get(key, ())
                                                        if file.get("base") and is_pdf_attachment(file)}) if query else {}
+            deferred = store.deferred_objects()
             items = []
             for key, metadata_match in eligible.items():
                 files_for_article = attachments.get(key, ())
                 if not metadata_match and not any(file.get("base") in snippets and is_pdf_attachment(file)
                                                   for file in files_for_article):
                     continue
-                item = with_paper_context(library.describe_article(records[key], files_for_article),
+                item = with_paper_context(library.describe_article(records[key], files_for_article, deferred),
                                           article_collections.get(key, ()), duplicate_keys)
                 item["snippets"] = [dict(s, attachment_id=a["id"]) for a in item["attachments"] if a["is_pdf"]
                                     for s in snippets.get(a["base"], [])]
@@ -613,6 +655,8 @@ def create_app(root=None, *, run_worker=True):
 
     @app.post(API + "/articles/merge")
     def merge_articles(data: MergeApplication):
+        for file in library.merge_downloads(data.primary, data.sources, data.choices, data.token):
+            ensure_downloaded(file["id"], file["base"], pdf=file["is_pdf"])
         return library.merge_articles(data.primary, data.sources, data.choices, data.token)
 
     @app.get(API + "/articles/{article}/local-files")
@@ -755,6 +799,7 @@ def create_app(root=None, *, run_worker=True):
 
     @app.get(API + "/attachments/{attachment}/pdf")
     def pdf(attachment: str):
+        ensure_attachment(attachment, pdf_only=True)
         return FileResponse(library.projected_path(attachment, pdf_only=True), media_type="application/pdf",
                             headers={"Cache-Control": "no-store"})
 
@@ -792,12 +837,17 @@ def create_app(root=None, *, run_worker=True):
 
     @app.get(API + "/attachments/{attachment}/download")
     def download_attachment(attachment: str):
+        ensure_attachment(attachment)
         path, name, is_pdf = library.download_attachment(attachment)
         return FileResponse(path, filename=name, media_type="application/pdf" if is_pdf else "application/octet-stream",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.put(API + "/attachments/{attachment}/detached")
     def set_attachment_detached(attachment: str, data: AttachmentLifecycle):
+        if not data.detached and data.restore_base and data.restore_base in store.attachment_restore_bases(attachment):
+            row = store.entity("attachment", attachment)
+            if row and row.get("base") is None:
+                ensure_downloaded(attachment, data.restore_base, pdf=is_pdf_attachment(row))
         article = library.set_attachment_detached(attachment, **data.model_dump())
         return require_article(article)
 
@@ -808,6 +858,8 @@ def create_app(root=None, *, run_worker=True):
 
     @app.get(API + "/attachments/{attachment}/revisions/{digest}/pdf")
     def pdf_revision(attachment: str, digest: str):
+        library.require_pdf_revision(attachment, digest)
+        ensure_downloaded(attachment, digest, pdf=True)
         return FileResponse(library.attachment_revision_path(attachment, digest), media_type="application/pdf",
                             headers={"Cache-Control": "no-store"})
 
@@ -819,20 +871,24 @@ def create_app(root=None, *, run_worker=True):
             path = Path(directory) / "replacement.pdf"
             with path.open("wb") as target:
                 shutil.copyfileobj(file.file, target)
+            row = store.entity("attachment", attachment)
+            if row and is_pdf_attachment(row) and row.get("base") == expected_base:
+                ensure_downloaded(attachment, expected_base, pdf=True)
             return library.replace_attachment(attachment, path, expected_base)
 
     @app.get(API + "/attachments/{attachment}/annotations")
     def read_annotations(attachment: str, include_embedded: bool = False):
         with library.lock:
-            paper, rows, rendered, revision, readonly = library.attachment_state(attachment)
+            paper, rows, rendered, revision, readonly = library.attachment_state(attachment, allow_deferred=True)
+            available = rendered is not None
             trash_readonly = article_trash_locked(store.entity("article", paper.get("article")))
             refs = managed_annotation_refs(library.materialize(attachment)) if rendered and not library.readonly_by_digest[paper["base"]] else {}
             result = {"annotations": [dict(row, pdf_ref=refs.get(row["id"])) for row in rows],
                       "base": paper["base"], "revision": revision, "readonly": readonly or trash_readonly,
-                      "pdf_readonly": readonly, "trash_readonly": trash_readonly,
+                      "pdf_readonly": readonly, "trash_readonly": trash_readonly, "available_offline": available,
                       "reading_position": store.reader_position(attachment, paper["base"])}
             if include_embedded:
-                result["embedded"] = original_annotations(store.blob(paper["base"]))
+                result["embedded"] = original_annotations(store.blob(paper["base"])) if available else []
             return result
 
     @app.put(API + "/attachments/{attachment}/reading-position", status_code=204)
@@ -866,6 +922,10 @@ def create_app(root=None, *, run_worker=True):
     @app.post(API + "/conflicts/resolve")
     def resolve(data: dict):
         kind, key, field = (data.get(k) for k in ("entity", "key", "field"))
+        if kind == "attachment" and field == "base" and data.get("value"):
+            row = store.entity(kind, key)
+            if row and any(v["value"] == data["value"] for v in row["conflicts"].get(field, [])):
+                ensure_downloaded(key, data["value"], pdf=is_pdf_attachment(row))
         with library.lock, store.lock:
             row = store.entity(kind, key)
             variants = row["conflicts"].get(field) if row else None
@@ -1504,6 +1564,10 @@ def apply_mendeley(library, preview, selections):
                         continue
                     if existing:
                         _require_migration_attachment(store, fid, aid, digest)
+                        if store.is_deferred(digest):
+                            source = verify_attachment(archive, candidate)
+                            library.store_file(source, digest)
+                            library.index_pdf(digest)
                         base = store.blob(digest)
                         verify_attachment(base.parent, {"path": str(base), "sha256": digest})
                     else:

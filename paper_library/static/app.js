@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
-import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=36ea0eb7b3b0";
-import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=adb454f7e53c";
+import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=38f98fa24b31";
+import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=127681fc388f";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";
@@ -63,6 +63,23 @@ function mainPdf(article) {
   const attachments = article?.attachments || [];
   return attachments.find((item) => item.role === "main" && isPdf(item))
     || attachments.find((item) => item.role === undefined && isPdf(item));
+}
+
+const cloudIcon = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.6 1.4A4.3 4.3 0 0 1 18 18M12 11v10m-3-3 3 3 3-3"/></svg>';
+const localIcon = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="m8 10 3 3 5-5M12 17v3m-4 0h8"/></svg>';
+
+function availability(attachment) {
+  if (attachment?.available_offline === false) return "Cloud only";
+  if (state.settings.mirror_documents === false && attachment?.available_offline === true) return "Available offline";
+  return "";
+}
+
+function fileAvailability(attachment, prefix = "") {
+  const label = availability(attachment);
+  if (!label) return "";
+  const local = attachment.available_offline;
+  const hint = local ? "Saved on this PC. No connection needed." : "Downloads from Nextcloud when opened and stays on this PC.";
+  return `<span class="file-availability" data-storage="${local ? "local" : "cloud"}" title="${hint}">${local ? localIcon : cloudIcon}${prefix}${label}</span>`;
 }
 
 function paperTime(value) {
@@ -362,10 +379,10 @@ function paperStateButton(article, field, selected) {
 function paperFiles(article) {
   const pdf = mainPdf(article);
   const companions = (article.attachments || []).filter((item) => item !== pdf).length;
-  const summary = [pdf ? "PDF attached" : "", companions ? `${companions} supplementary ${companions === 1 ? "file" : "files"}` : ""]
+  const summary = [pdf ? "PDF attached" : "", availability(pdf), companions ? `${companions} supplementary ${companions === 1 ? "file" : "files"}` : ""]
     .filter(Boolean).join(" · ") || "No attached files";
   return `<span class="paper-file-indicator" role="img" aria-label="${summary}" title="${summary}">
-    <span aria-hidden="true">${pdf ? "▤" : ""}${companions ? '<span class="paper-supplement-indicator">📎︎</span>' : ""}${!pdf && !companions ? "—" : ""}</span></span>`;
+    <span aria-hidden="true">${pdf?.available_offline === false ? cloudIcon : pdf ? "▤" : ""}${companions ? '<span class="paper-supplement-indicator">📎︎</span>' : ""}${!pdf && !companions ? "—" : ""}</span></span>`;
 }
 
 function paperCellValue(value) {
@@ -531,7 +548,9 @@ function renderDetail() {
   byId("add-selected-tags").disabled = !canEditSelection;
   byId("merge-selected-papers").hidden = !multiple || trashView;
   byId("merge-selected-papers").disabled = !canEditSelection;
-  byId("toolbar-open").disabled = !mainPdf(article);
+  const pdf = mainPdf(article);
+  byId("toolbar-open").disabled = !pdf;
+  byId("toolbar-open").title = pdf?.available_offline === false ? "Download from Nextcloud and open PDF" : "Open PDF";
   const copy = byId("toolbar-citation");
   copy.textContent = multiple ? "Copy citations" : "Copy citation";
   copy.disabled = !state.selected.size;
@@ -570,6 +589,7 @@ function renderPaperInspector(panel, article, active) {
       panel.querySelector(".inspector-form")?.contains(document.activeElement)) return;
   panel.dataset.article = article.id;
   panel.innerHTML = `<header class="inspector-header"><h2>${escape(friendlyArticle(article))}</h2>
+    ${active === "details" ? fileAvailability(mainPdf(article), "Main PDF · ") : ""}
     ${readonly ? `<p class="muted small">${article.trashed ? "In Trash" : article.conflicts?.trashed ? "Resolve the Trash status before editing." : "Read-only paper"}</p>` : ""}
     ${article.review ? '<p class="warning small">Metadata needs review</p>' : ""}
     ${article.duplicate_citation_key ? `<p class="warning small">Citation key <code>${escape(article.duplicate_citation_key)}</code> conflicts with another paper's key. Edit the key in Details.</p>` : ""}
@@ -591,6 +611,7 @@ function renderPaperInspector(panel, article, active) {
 }
 
 function managedFileLocation(attachment) {
+  if (attachment.available_offline === false) return "";
   return `<div class="file-location" data-managed-file="${routeId(attachment.id)}"><span class="muted small">Checking managed file…</span></div>`;
 }
 
@@ -598,15 +619,19 @@ function attachmentRow(attachment, readonly) {
   const id = routeId(attachment.id);
   const title = escape(attachment.name || (isPdf(attachment) ? "Open PDF" : "Download file"));
   const locked = readonly || attachment.readonly;
+  const cloud = attachment.available_offline === false;
   const remove = locked || !attachment.base_versions?.length ? "" :
     `<button type="button" class="button secondary small" data-detach-attachment="${id}" aria-label="Unlink ${title} from paper">Unlink</button>`;
   if (!isPdf(attachment)) {
     return `<div class="file-row"><span class="file-name">${title}</span>
-      <a class="button secondary small" href="/api/v1/attachments/${id}/download" download aria-label="Download ${title}">Download</a>${remove}
+      <a class="button secondary small" href="/api/v1/attachments/${id}/download" download aria-label="Download ${title}${cloud ? " from Nextcloud" : ""}">${cloud ? "Download from Nextcloud" : "Download"}</a>${remove}
+      ${fileAvailability(attachment)}
       ${managedFileLocation(attachment)}</div>`;
   }
-  return `<div class="file-row"><button type="button" class="attachment-link" data-attachment="${id}">${title}${locked ? " · read only" : ""}</button>
+  const action = cloud ? `title="Download from Nextcloud and open PDF" aria-label="Download and open ${title}${locked ? " · read only" : ""}"` : "";
+  return `<div class="file-row"><button type="button" class="attachment-link" data-attachment="${id}" ${action}>${title}${locked ? " · read only" : ""}</button>
     ${locked ? "" : `<button type="button" class="button secondary small" data-replace-attachment="${id}">Replace PDF</button>`}${remove}
+    ${fileAvailability(attachment)}
     ${managedFileLocation(attachment)}</div>`;
 }
 
@@ -835,7 +860,11 @@ async function renderPaperNotes(content, article) {
     return;
   }
   content.textContent = "Loading annotations…";
-  const results = await Promise.allSettled(attachments.map((attachment) => api(`/attachments/${routeId(attachment.id)}/annotations?include_embedded=true`)));
+  const results = await Promise.allSettled(attachments.map((attachment) => {
+    // Browsing Notes should never fetch a PDF just to inspect its embedded marks.
+    const query = attachment.available_offline === false ? "" : "?include_embedded=true";
+    return api(`/attachments/${routeId(attachment.id)}/annotations${query}`);
+  }));
   if (!content.isConnected) return;
   const notes = results.flatMap((result, index) => result.status === "fulfilled"
     ? [...(result.value.annotations || []), ...(result.value.embedded || [])]
@@ -846,6 +875,9 @@ async function renderPaperNotes(content, article) {
   ).join("") : '<p class="muted">No notes or highlights.</p>';
   if (results.some((result) => result.status === "rejected")) {
     content.insertAdjacentHTML("beforeend", '<p class="warning small">Some PDF annotations could not be loaded.</p>');
+  }
+  if (attachments.some((item) => item.available_offline === false)) {
+    content.insertAdjacentHTML("beforeend", '<p class="muted small">Open a cloud-only PDF to see notes embedded in the file.</p>');
   }
   for (const button of content.querySelectorAll("[data-note]")) {
     const item = notes[Number(button.dataset.note)];
@@ -914,9 +946,10 @@ function markReadAfterProgress(article, versionsAtOpen) {
   return true;
 }
 
-async function rememberOpenedPdf(attachment) {
+async function rememberOpenedPdf(attachment, downloaded) {
   await api(`/attachments/${routeId(attachment)}/opened`, { method: "POST" });
-  if (state.view === "recently-read" && byId("reader").hidden) await loadLibrary();
+  if (downloaded) await refreshStatus();
+  else if (state.view === "recently-read" && byId("reader").hidden) await loadLibrary();
 }
 
 function renderReadOnlyMetadata(content, article) {
@@ -1460,7 +1493,8 @@ function paperContextMenu(event) {
   const papers = selectedPapers();
   const editable = papers.every((paper) => !articleReadOnly(paper));
   const options = [];
-  if (mainPdf(article)) options.push({ label: "Open PDF", action: () => openMainPdf(article) });
+  const pdf = mainPdf(article);
+  if (pdf) options.push({ label: pdf.available_offline === false ? "Download and open PDF" : "Open PDF", action: () => openMainPdf(article) });
   options.push({ label: papers.length > 1 ? "Copy citations" : "Copy citation", action: () => copyCitations(papers) },
     { label: "Copy as…", action: () => showCitationFormats(papers) });
   if (editable && papers.length > 1) {

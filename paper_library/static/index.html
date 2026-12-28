@@ -8,8 +8,8 @@
   <link rel="icon" href="/static/favicon.ico?v=ece21830657c" type="image/x-icon" sizes="16x16 20x20 24x24 28x28 32x32 40x40 48x48 64x64 96x96 128x128 256x256">
   <link rel="stylesheet" href="/static/app.css?v=0048647a5f0b">
   <link rel="stylesheet" href="/static/reader-layouts.css?v=fffe72d229c1">
-  <link rel="stylesheet" href="/static/desktop.css?v=188d54ccfb9c">
-  <script type="module" src="/static/app.js?v=2f53fe776bb5"></script>
+  <link rel="stylesheet" href="/static/desktop.css?v=7c6d2be2850e">
+  <script type="module" src="/static/app.js?v=233479fc1ce1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -128,6 +128,7 @@
       <button type="button" class="button secondary" id="reader-tools-toggle" aria-controls="reader-tools-panel" aria-expanded="true" data-expanded-label="Collapse PDF tools" data-collapsed-label="Expand PDF tools">Tools</button>
       <h2 class="sr-only" id="reader-title">PDF reader</h2>
       <p class="reader-save-status" id="reader-state" role="status"></p>
+      <button type="button" class="button secondary" id="reader-cloud-open" hidden>Download and open PDF</button>
       <button type="button" class="button secondary" id="reader-inspector-toggle" aria-controls="reader-inspector-panel" aria-expanded="true" data-expanded-label="Collapse paper inspector" data-collapsed-label="Expand paper inspector">Inspector</button>
     </header>
     <div class="reader-body" id="reader-body">

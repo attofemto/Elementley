@@ -288,6 +288,10 @@ label input, label select, label textarea, .field input, .field select, .field t
 .file-row + .file-row { margin-top: 5px; }
 .file-row .attachment-link, .file-row .file-name { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 .file-row .button { flex: 0 0 auto; }
+.file-availability { display: flex; align-items: center; gap: 5px; flex-basis: 100%; color: var(--muted); font-size: .89rem; }
+.file-availability[data-storage="cloud"] { color: var(--accent); }
+.file-availability svg, .paper-file-indicator svg { width: 15px; height: 15px; vertical-align: middle; }
+.inspector-header .file-availability { margin-top: 5px; }
 .file-location { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin: 0; min-width: 0; }
 .file-location code { flex: 1 1 100%; min-width: 0; }
 .file-location-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }

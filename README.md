@@ -1,6 +1,6 @@
 # Elementley
 
-Elementley is an independent clone of Mendeley Desktop. The Windows app keeps a full offline library for reading, annotating, and organizing research PDFs. The Android reader connects directly to the same Nextcloud WebDAV folder and saves individual PDFs on request.
+Elementley is an independent clone of Mendeley Desktop. Each Windows PC can keep the full library offline or download individual documents when you open them. The Android reader connects directly to the same Nextcloud WebDAV folder and saves individual PDFs on request.
 
 ## Screenshots
 
@@ -51,7 +51,7 @@ Removing a download affects only this phone. **Sign in again** updates credentia
 
 ## Install on Windows
 
-1. Download [Elementley for Windows x64](dist/Elementley-0.1.1-win-x64.msi) and open the MSI. Close any running copy of Elementley before upgrading.
+1. Download [Elementley 0.1.2 for Windows x64](dist/Elementley-0.1.2-win-x64.msi) and open the MSI. Close any running copy of Elementley before upgrading. [SHA-256 checksum](dist/Elementley-0.1.2-win-x64.msi.sha256)
 2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
 3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
@@ -62,7 +62,7 @@ The 28 MB download installs about 103 MB of app files. The MSI includes Python, 
 For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
 ```bat
-msiexec.exe /i ".\Elementley-0.1.1-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
+msiexec.exe /i ".\Elementley-0.1.2-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
 
 ## Launch Elementley
@@ -151,8 +151,17 @@ Select **Move to Trash** to hide a paper from active collections, search results
 
 1. In Nextcloud, choose a dedicated folder for Elementley synchronization. In the first PC’s **Settings**, paste a password-protected share link with editing access and enter its share password. You can also enter the folder’s HTTPS WebDAV URL, your Nextcloud username, and a Nextcloud app password. An account URL typically ends with `/remote.php/dav/files/your-username/Elementley`. [Nextcloud WebDAV](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
 2. Save the settings and use **Sync**. Check **Activity** for the result. The application stores PDF bases and change records in the remote folder. The organized PDFs and BibTeX files are generated on each PC.
-3. Install the same Elementley version on the other PC. Start with an empty local library, point **Settings** at the same Nextcloud folder, and sync to download the library. Then disconnect and open a PDF to verify offline access. Each PC can use its own watched, managed, and BibTeX directories.
+3. Install the same Elementley version on the other PC. Start with an empty local library and point **Settings → Nextcloud WebDAV** at the same folder. Before saving, choose whether to **Keep all documents offline on this PC**. Save and sync. Each PC can use its own watched, managed, and BibTeX directories.
 4. Changes made offline are queued. After both PCs reconnect, check **Conflicts** for edits that need a decision. Confirmed resolutions synchronize like other changes.
+
+### Choose what to download on each Windows PC
+
+Both modes upload new PDFs and supplementary files and sync metadata, collections, and annotations. You can search the whole catalog and export collection bibliographies in either mode.
+
+- Leave **Keep all documents offline on this PC** checked (the default) to download every file. After sync completes, you can open any paper offline.
+- Uncheck it to save disk space on that PC. Browse the catalog and synced notes without downloading attachments. Open or download a **Cloud only** file while connected to Nextcloud to keep it on this PC. Its supplement is a separate download. Full-text search covers PDFs indexed on this PC.
+
+Turning the option off keeps existing copies. Turn it back on and sync to download the remaining files. The choice stays on this PC.
 
 ## Verify the app
 
@@ -166,6 +175,8 @@ python -m venv .venv
 ```
 
 With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
+
+Run `tests\verify_on_demand_browser.py` to test the per-PC download setting, cloud-only browsing, and offline reopening with disposable libraries and simulated Nextcloud storage.
 
 Run `tests\verify_literature_browser.py` to test the compact table and paper-state controls. Run `tests\verify_article_trash_browser.py` to test Trash, Restore, and conflict updates across browser tabs. Both use disposable libraries.
 

@@ -11,6 +11,7 @@ const message = byId("reader-message");
 const passwordForm = byId("reader-password");
 const passwordInput = byId("reader-password-value");
 const passwordRetry = byId("reader-password-retry");
+const cloudOpen = byId("reader-cloud-open");
 const pageInput = byId("reader-page");
 const scroll = byId("reader-scroll");
 const zoomMode = byId("reader-zoom-mode");
@@ -164,7 +165,8 @@ function articleTrashReadonly(article) {
 function readerReadonly(context) { return context.readonly || context.trashReadonly; }
 
 function describeReaderAccess(context) {
-  if (context.trashReadonly) readerStatus("Read-only until this paper is restored or its Trash conflict is resolved");
+  if (context.cloudUpdate) readerStatus("Read-only · The synced PDF is in Nextcloud.");
+  else if (context.trashReadonly) readerStatus("Read-only until this paper is restored or its Trash conflict is resolved");
   else readerStatus(context.readonly ? "Read-only PDF" : "Changes save to this PDF");
 }
 
@@ -475,7 +477,7 @@ function isActive(context, visit) {
   return state === context && context.visit === visit;
 }
 
-async function activateDocument(context, focus) {
+async function activateDocument(context, focus, { automatic = false } = {}) {
   if (state === context) {
     byId("reader-title").textContent = tabTitle(context);
     renderReaderInspector(context);
@@ -488,6 +490,9 @@ async function activateDocument(context, focus) {
   context.visit = visit;
   context.syncRefreshPending = false;
   context.syncReloadFailed = false;
+  context.cloudUpdate = false;
+  context.cloudOnly = context.attachment.available_offline === false;
+  cloudOpen.hidden = true;
   context.readonly = true;
   context.mode = panSelected && !isAlternateLayout(context) ? "pan" : null;
   state = context;
@@ -522,6 +527,13 @@ async function activateDocument(context, focus) {
   if (!isActive(context, visit)) return;
   if (checked && context.document && context.documentRevision === context.revision && context.documentBase === context.base) {
     await showLoadedPdf(context, context.document, visit);
+  } else if (automatic && context.cloudOnly) {
+    // Closing a tab can reveal another tab whose PDF changed on a different PC.
+    releasePdf(context);
+    controls();
+    message.textContent = "This PDF is in Nextcloud. Download it to read it on this PC.";
+    readerStatus("Cloud only");
+    cloudOpen.hidden = false;
   } else {
     await openPdf(context, visit);
   }
@@ -587,7 +599,7 @@ async function closeDocument(context) {
   if (prior !== -1) recentDocuments.splice(prior, 1);
   if (state !== context) releasePdf(context);
   if (state === context && recentDocuments.length) {
-    await activateDocument(openDocuments.get(recentDocuments.at(-1)), "tab");
+    await activateDocument(openDocuments.get(recentDocuments.at(-1)), "tab", { automatic: true });
   } else if (state === context || !openDocuments.size) backToLibrary("tab");
   else renderTabs(state?.tabId || "library-tab");
 }
@@ -609,7 +621,7 @@ function retireDocuments(contexts) {
   }
   deactivateDocument(false);
   const next = openDocuments.get(recentDocuments.at(-1));
-  if (next) activateDocument(next, "tab").catch(report);
+  if (next) activateDocument(next, "tab", { automatic: true }).catch(report);
   else backToLibrary("tab");
 }
 
@@ -639,8 +651,11 @@ function annotationReadonly(context, result) {
 }
 
 function applyAnnotations(context, result) {
+  context.cloudOnly = (result.available_offline ?? context.attachment.available_offline) === false;
+  context.cloudUpdate = false;
+  cloudOpen.hidden = true;
   context.annotations = result.annotations || [];
-  context.readonly = annotationReadonly(context, result);
+  context.readonly = context.cloudOnly || annotationReadonly(context, result);
   context.trashReadonly = result.trash_readonly ?? context.trashReadonly;
   context.base = result.base || context.attachment.base;
   context.savedPosition = result.reading_position;
@@ -684,8 +699,19 @@ async function refreshSyncedPdf(context, visit) {
       return;
     }
     const sameBase = (result.base || context.attachment.base) === context.documentBase;
+    if (result.available_offline === false) {
+      // Keep the open revision visible. Sync alone must not download its replacement.
+      context.cloudUpdate = true;
+      context.readonly = true;
+      if (context.mode !== "pan") context.mode = null;
+      cloudOpen.hidden = false;
+      describeReaderAccess(context);
+      controls();
+      if (context.sidebar === "notes") renderReaderNotes(context);
+      return;
+    }
     reloading = context.syncReloadFailed || !sameBase || result.revision !== context.revision;
-    const accessChanged = annotationReadonly(context, result) !== context.readonly ||
+    const accessChanged = context.cloudUpdate || annotationReadonly(context, result) !== context.readonly ||
       (result.trash_readonly ?? context.trashReadonly) !== context.trashReadonly;
     if (!reloading && !accessChanged) return;
 
@@ -742,8 +768,14 @@ async function openPdf(context, visit = context.visit) {
   } catch (error) {
     if (isActive(context, visit)) {
       clearPasswordPrompt();
-      message.textContent = error.message;
-      readerStatus("Download PDF to open it in another reader.");
+      if (context.cloudOnly) {
+        message.textContent = "Could not open this PDF from Nextcloud. Check your connection and try again.";
+        readerStatus("Download failed");
+        cloudOpen.hidden = false;
+      } else {
+        message.textContent = error.message;
+        readerStatus("Download PDF to open it in another reader.");
+      }
     }
     return false;
   }
@@ -765,6 +797,11 @@ async function loadPdf(context, visit = context.visit) {
   pdfFind.activate(context);
   clearPasswordPrompt();
   const revision = context.revision;
+  const downloading = context.cloudOnly;
+  if (downloading) {
+    readerStatus("Downloading from Nextcloud…");
+    message.textContent = "Saving this PDF on this PC…";
+  }
   const task = pdfjs.getDocument({
     url: pdfUrl(context.attachment, revision),
     isEvalSupported: false,
@@ -800,13 +837,28 @@ async function loadPdf(context, visit = context.visit) {
   }
   if (!isActive(context, visit) || context.loadingTask !== task) return;
   clearPasswordPrompt();
+  if (downloading) {
+    // The metadata preview cannot check signatures or embedded annotation IDs.
+    // Read those from the verified copy before enabling annotation tools.
+    const checked = await loadAnnotations(context, visit);
+    if (!isActive(context, visit) || context.loadingTask !== task) return;
+    if (!checked || context.cloudOnly || (revision && revision !== context.revision)) {
+      throw new Error("The PDF changed while downloading. Reopen it to get the current version.");
+    }
+    if (context.passwordProtected) {
+      context.readonly = true;
+      describeReaderAccess(context);
+    }
+    if (context.attachment.base === context.base) context.attachment.available_offline = true;
+    renderReaderInspector(context);
+  }
   context.document = document;
   context.documentRevision = revision;
   trimRetainedPdfs();
-  await showLoadedPdf(context, document, visit);
+  await showLoadedPdf(context, document, visit, downloading);
 }
 
-async function showLoadedPdf(context, document, visit) {
+async function showLoadedPdf(context, document, visit, downloaded = false) {
   const base = context.base || context.attachment.base;
   const defaults = context.documentBase !== base ? await readViewDefaults() : null;
   if (!isActive(context, visit) || context.document !== document) return;
@@ -820,7 +872,7 @@ async function showLoadedPdf(context, document, visit) {
   if (isActive(context, visit) && visiblePage(context) && !visiblePage(context).hidden &&
       !context.trashReadonly && context.recordedReadVisit !== visit) {
     context.recordedReadVisit = visit;
-    recordPdfOpen?.(context.attachment.id).catch(report);
+    recordPdfOpen?.(context.attachment.id, downloaded).catch(report);
   }
 }
 
@@ -1651,6 +1703,12 @@ passwordForm.addEventListener("submit", (event) => {
   update(password);
 });
 byId("reader-password-cancel").addEventListener("click", cancelPasswordPrompt);
+cloudOpen.addEventListener("click", () => {
+  const context = state;
+  if (!context) return;
+  deactivateDocument(false);
+  activateDocument(context, "reader").catch(report);
+});
 passwordRetry.addEventListener("click", () => {
   if (!state) return;
   message.textContent = "Loading page…";

@@ -78,6 +78,7 @@ class Store:
                 body TEXT NOT NULL, UNIQUE(actor, seq)
             );
             CREATE TABLE IF NOT EXISTS published(id TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS deferred_objects(digest TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS projections(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS reader_positions(
@@ -106,6 +107,7 @@ class Store:
             self.set_settings({"actor": self.actor})
         self.history = {}
         self.pdf_revision = 0
+        self.download_revision = 0
         self.search_revision = 0
         self.heads = set()
         self.versions = defaultdict(list)
@@ -169,6 +171,39 @@ class Store:
         return {op["value"] for op in commit["ops"]
                 if op["entity"] == "attachment" and op["field"] == "base" and op["value"]}
 
+    def deferred_objects(self):
+        """Device-local references intentionally left on DAV, distinct from lost local files."""
+        with self.lock:
+            return {row[0] for row in self.db.execute("SELECT digest FROM deferred_objects")}
+
+    def is_deferred(self, digest):
+        with self.lock:
+            return self.db.execute("SELECT 1 FROM deferred_objects WHERE digest=?", (digest,)).fetchone() is not None
+
+    def complete_downloads(self, digests, *, backfill=False):
+        with self.lock:
+            with self.db:
+                removed = self.db.executemany(
+                    "DELETE FROM deferred_objects WHERE digest=?", ((d,) for d in digests)
+                ).rowcount
+                if removed and backfill:
+                    # Keep verified files available even if a later GET fails. The next
+                    # successful sync still needs to project and index this batch.
+                    self.db.execute(
+                        "INSERT INTO settings (key, value) VALUES ('pending_backfill', ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = value + excluded.value", (removed,)
+                    )
+            if removed:
+                self.download_revision += 1
+
+    def take_completed_backfill(self):
+        with self.lock:
+            count = self.setting("pending_backfill", 0)
+            if count:
+                with self.db:
+                    self.db.execute("DELETE FROM settings WHERE key='pending_backfill'")
+            return count
+
     def commits(self):
         with self.lock:
             return list(self.history.values())
@@ -189,18 +224,25 @@ class Store:
             self.ingest(change)
             return change
 
-    def ingest(self, change):
+    def ingest(self, change, *, remote_objects=frozenset()):
         with self.lock:
-            self._validate(change)
+            self._validate(change, remote_objects=remote_objects)
             if change["id"] in self.history:
                 return False
             with self.db:
                 self.db.execute("INSERT INTO changes VALUES (?, ?, ?, ?)",
                                 (change["id"], change["actor"], change["seq"], canonical(change).decode()))
+                # Persist the reason for an absent object atomically with its change.
+                # Importing the same bytes locally also makes a deferred revision available.
+                for digest in self.object_refs(change):
+                    if digest in remote_objects and not self.blob(digest).is_file():
+                        self.db.execute("INSERT OR IGNORE INTO deferred_objects VALUES (?)", (digest,))
+                    else:
+                        self.db.execute("DELETE FROM deferred_objects WHERE digest=?", (digest,))
             self._apply(change)
             return True
 
-    def _validate(self, change):
+    def _validate(self, change, *, remote_objects=frozenset()):
         if not isinstance(change, dict) or set(change) != {"id", "library", "actor", "seq", "parents", "ops"}:
             raise ValueError("Invalid change record")
         cid, library, actor, seq = (change[key] for key in ("id", "library", "actor", "seq"))
@@ -224,7 +266,7 @@ class Store:
         causal_parents = set(parents)
         coordinates = set()
         for op in change["ops"]:
-            coordinate = self._validate_op(op)
+            coordinate = self._validate_op(op, remote_objects=remote_objects)
             if coordinate in coordinates:
                 raise ValueError("Change repeats an entity field")
             coordinates.add(coordinate)
@@ -252,7 +294,7 @@ class Store:
                     and not self._causal_values("attachment", key, "article", causal_parents)):
                 raise ValueError("Reading activity requires an existing attachment")
 
-    def _validate_op(self, op):
+    def _validate_op(self, op, *, remote_objects=frozenset()):
         if not isinstance(op, dict) or set(op) != {"entity", "key", "field", "value"}:
             raise ValueError("Invalid change operation")
         kind, key, field, value = (op[k] for k in ("entity", "key", "field", "value"))
@@ -260,7 +302,8 @@ class Store:
         if (not all(isinstance(item, str) for item in (kind, key, field)) or field not in FIELDS.get(kind, set())
                 or len(key.split(":")) != needed or not all(ID.fullmatch(part) for part in key.split(":"))):
             raise ValueError("Invalid entity field or ID")
-        if kind == "attachment" and field == "base" and value is not None and not self.blob(value).is_file():
+        if (kind == "attachment" and field == "base" and value is not None
+                and not self.blob(value).is_file() and value not in remote_objects):
             raise ValueError("Referenced attachment object has not arrived")
         if kind == "attachment" and field == "role" and value not in ("main", "supplement"):
             raise ValueError("Invalid attachment role")

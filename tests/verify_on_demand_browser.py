@@ -1,0 +1,107 @@
+"""Check the per-PC download preference and reader in an isolated browser profile."""
+
+import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_pdf_revisions import replace_pdf
+from test_sync import _URL
+from test_sync_on_demand import TrackingFolder
+from verify_article_trash_browser import API, import_paper, isolated_page
+from verify_attachment_detach_browser import files_in_library
+from verify_pdf_reader_browser import add_browser_options, expect_page, isolated_app, open_paper, write_text_pdf
+from verify_reader_sync_refresh_browser import add_note, sync, wait_for_status
+
+
+TITLE = "Interferometry experiment"
+TEXT = "Fringe contrast at low intensity."
+REPLACEMENT = "Revised fringe contrast measurements."
+NOTE = "Remote observation"
+
+
+def verify(browser, root):
+    remote = TrackingFolder()
+    source = root / "experiment.pdf"
+    write_text_pdf(source, TITLE, [[(980, TEXT)], [(980, "Analysis.")]])
+    with (
+        patch("paper_library.api.keyring.get_password", return_value="fixture"),
+        patch("paper_library.api.synchronize", side_effect=lambda store, *_, **options: remote.sync(store, **options)),
+        patch("paper_library.api.fetch_attachment", side_effect=lambda store, url, user, password, digest, **options:
+              remote.fetch(store, digest, **options)),
+        isolated_app(root / "workstation") as (_, sender), isolated_app(root / "laptop") as (url, laptop),
+    ):
+        sender.patch(API + "/settings", json={"webdav_url": _URL, "webdav_username": "user"}).raise_for_status()
+        paper = import_paper(sender, source)
+        article, doc = paper["id"], paper["attachment"]
+        sender.post(f"{API}/articles/{article}/supplements", files={"file": ("values.csv", b"sample,value")}).raise_for_status()
+        add_note(sender, doc, NOTE)
+        sync(sender)
+        remote.requests.clear()
+        with isolated_page(browser, url) as page:
+            page.locator('[data-view="settings"]').click()
+            switch = page.get_by_role("checkbox", name="Keep all documents offline on this PC")
+            expect(switch).to_be_checked()
+            switch.uncheck()
+            page.locator('[name="webdav_url"]').fill(_URL)
+            page.locator('[name="webdav_username"]').fill("user")
+            with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith("/settings")) as saved:
+                page.get_by_role("button", name="Save settings").click()
+            assert saved.value.ok and saved.value.json()["mirror_documents"] is False
+            sync(laptop)
+            page.goto(url)
+            page.get_by_role("button", name=TITLE, exact=True).click()
+            panel = page.locator("#article-detail")
+            expect(panel.locator('[data-storage="cloud"]').first).to_be_visible()
+            panel.get_by_role("button", name="Notes", exact=True).click()
+            expect(panel).to_contain_text(NOTE)
+            files_in_library(page)
+            expect(panel.locator('[data-storage="cloud"]')).to_have_count(2)
+            assert not remote.object_reads()
+            panel.get_by_role("button", name="Download and open experiment.pdf").click()
+            expect_page(page, 1, TEXT)
+            expect(page.locator("#reader-note")).to_be_enabled()
+            assert len(remote.object_reads()) == 1
+        with isolated_page(browser, url) as page:
+            # Even without a usable remote session the saved PDF must open.
+            with patch("paper_library.api.keyring.get_password", return_value=None):
+                open_paper(page, TITLE)
+                expect_page(page, 1, TEXT)
+            assert len(remote.object_reads()) == 1
+            base = sender.get(f"{API}/attachments/{doc}/annotations").raise_for_status().json()["base"]
+            replacement = root / "measurements.pdf"
+            write_text_pdf(replacement, TITLE, [[(980, REPLACEMENT)]])
+            replace_pdf(sender, doc, base, replacement.read_bytes()).raise_for_status()
+            sync(sender)
+            remote.requests.clear()
+            sync(laptop)
+            wait_for_status(page, laptop.get(API + "/status").raise_for_status().json()["last_sync"])
+            action = page.locator("#reader-cloud-open")
+            expect(action).to_be_visible(timeout=12000)
+            expect_page(page, 1, TEXT)
+            assert not remote.object_reads()
+            action.click()
+            expect(page.locator("#paper-page")).to_contain_text(REPLACEMENT, timeout=15000)
+            expect(action).to_be_hidden()
+            assert len(remote.object_reads()) == 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_browser_options(parser)
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="elementley-on-demand-") as directory, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            channel=None if args.browser_executable else args.channel, executable_path=args.browser_executable,
+        )
+        try:
+            verify(browser, Path(directory))
+            print(f"Chromium {browser.version} verified on-demand sync, offline reopening and explicit PDF updates.")
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

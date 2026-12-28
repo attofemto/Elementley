@@ -10,6 +10,7 @@ import re
 import tempfile
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
@@ -299,6 +300,17 @@ def _decode(raw, label):
     return value
 
 
+def _library_id(raw):
+    descriptor = _decode(raw, "library descriptor")
+    remote = descriptor.get("library")
+    if (
+        type(descriptor.get("format")) is not int or descriptor["format"] != 1
+        or not isinstance(remote, str) or not _IDENTIFIER.fullmatch(remote)
+    ):
+        raise SyncError("The Nextcloud folder has an unsupported library descriptor.")
+    return remote
+
+
 def _initialize(dav, store, local):
     root = dav.properties("", 0)
     if root is None:
@@ -311,13 +323,7 @@ def _initialize(dav, store, local):
         dav.folder("staging")
         dav.publish_json("library.json", canonical({"format": 1, "library": library}))
         raw = dav.bytes("library.json")
-    descriptor = _decode(raw, "library descriptor")
-    remote = descriptor.get("library")
-    if (
-        type(descriptor.get("format")) is not int or descriptor["format"] != 1
-        or not isinstance(remote, str) or not _IDENTIFIER.fullmatch(remote)
-    ):
-        raise SyncError("The Nextcloud folder has an unsupported library descriptor.")
+    remote = _library_id(raw)
     if store.library_id != remote:
         if local:
             raise SyncError("This PC and the Nextcloud folder contain different libraries.")
@@ -397,7 +403,26 @@ def _ready(pending, known):
                 heapq.heappush(ready, (change["seq"], change["actor"], dependent))
 
 
+def _listed_object(entries, digest):
+    _object_path(digest)
+    is_folder = entries.get(f"{digest}.pdf")
+    if is_folder:
+        raise SyncError("A Nextcloud folder occupies a path reserved for an attachment file.")
+    return is_folder is not None
+
+
 def _exchange(dav, store, verify_commits, file_hash, before_repair):
+    mirror = store.setting("mirror_documents", True) if hasattr(store, "setting") else True
+
+    def mirror_enabled():
+        # A long run can be stopped between files. Enabling the mirror takes
+        # effect on the next sync so we also revisit any objects skipped earlier.
+        nonlocal mirror
+        if mirror and hasattr(store, "setting"):
+            mirror = store.setting("mirror_documents", True)
+        return mirror
+
+    pending = store.deferred_objects() if hasattr(store, "deferred_objects") else set()
     local = {commit["id"]: commit for commit in store.commits()}
     library = _initialize(dav, store, local)
     remote = _scan(dav)
@@ -406,19 +431,31 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
         if remote_sequences.get((change["actor"], change["seq"]), digest) != digest:
             raise SyncError("A local change and a Nextcloud change claim the same device sequence.")
 
-    shared_objects = {digest for key in local.keys() & remote.keys() for digest in store.object_refs(local[key])}
-    remote_objects = dav.files("objects") if shared_objects else {}
+    # A deferred object has already been published, even if its change needs to
+    # be republished after a server rollback. Check its listing on every sync.
+    checked_downloads = pending | {
+        digest for key in local.keys() & remote.keys() for digest in store.object_refs(local[key])
+    }
+    remote_objects = dav.files("objects") if checked_downloads else None
+    deferred = set()
     repaired = 0
-    for digest in sorted(shared_objects):
+    for digest in sorted(checked_downloads):
+        listed = _listed_object(remote_objects, digest)
         path = store.blob(digest)
-        remote_folder = remote_objects.get(f"{digest}.pdf")
-        if remote_folder:
-            raise SyncError("A Nextcloud folder occupies a path reserved for an attachment file.")
-        if remote_folder is None and path.is_file() and file_hash(path) == digest:
+        if digest in pending and not path.is_file():
+            if not listed:
+                raise SyncError("A referenced Nextcloud attachment is missing.")
+            if mirror_enabled():
+                dav.download_pdf(digest, path, file_hash=file_hash)
+            else:
+                deferred.add(digest)
+        elif not listed and path.is_file() and file_hash(path) == digest:
             # A fresh device still needs the PDF even when all of its change records are already published.
             repaired += dav.upload_pdf(digest, path, file_hash=file_hash, before_repair=before_repair)
         else:
             repaired += dav.download_pdf(digest, path, file_hash=file_hash, before_replace=before_repair)
+        if digest in pending and digest not in deferred:
+            store.complete_downloads([digest], backfill=True)
 
     downloads = {key: _read_commit(dav, entry, key, library) for key, entry in remote.items() if key not in local}
     uploads = {key: change for key, change in local.items() if key not in remote}
@@ -426,23 +463,34 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
         digest for change in uploads.values() for digest in store.object_refs(change)
     } if downloads else set()
     downloaded = 0
-    checked_downloads = shared_objects
     for change in _ready(downloads, set(local)):
         for digest in store.object_refs(change) - checked_downloads:
             _object_path(digest)
+            path = store.blob(digest)
+            checked_downloads.add(digest)
+            if not mirror_enabled():
+                if remote_objects is None:
+                    remote_objects = dav.files("objects")
+                if not _listed_object(remote_objects, digest):
+                    raise SyncError("A referenced Nextcloud attachment is missing.")
+                if not path.is_file() and digest not in unpublished_objects:
+                    deferred.add(digest)
+                    continue
             previously_known = digest in unpublished_objects
-            restored = dav.download_pdf(digest, store.blob(digest), file_hash=file_hash,
+            restored = dav.download_pdf(digest, path, file_hash=file_hash,
                                         before_replace=before_repair if previously_known else None)
             repaired += int(restored and previously_known)
-            checked_downloads.add(digest)
-        downloaded += bool(store.ingest(change))
+        if deferred:
+            downloaded += bool(store.ingest(change, remote_objects=deferred))
+        else:
+            downloaded += bool(store.ingest(change))
 
     uploaded = 0
     published = set()
-    checked_uploads = set()
+    checked_uploads = pending - deferred
     actors = set()
     for change in _ready(uploads, set(remote)):
-        for digest in store.object_refs(change) - checked_uploads:
+        for digest in store.object_refs(change) - checked_uploads - deferred:
             _object_path(digest)
             repaired += int(dav.upload_pdf(digest, store.blob(digest), file_hash=file_hash, before_repair=before_repair))
             checked_uploads.add(digest)
@@ -474,14 +522,14 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
         "downloaded": downloaded,
         "uploaded": uploaded,
         "repaired": repaired,
+        "fetched": store.take_completed_backfill() if hasattr(store, "take_completed_backfill") else 0,
         "waiting": len(downloads) + len(uploads),
         "published": sorted(published),
     }
 
 
-def synchronize(store, url, username, password, *, verify_commits=(), transport=None,
-                file_hash=_file_hash, before_repair=None):
-    """Exchange durable changes once and preserve all local work on failure."""
+@contextmanager
+def _connection(url, username, password, transport):
     try:
         endpoint, username = webdav_connection(url, username)
         with httpx.Client(
@@ -489,10 +537,31 @@ def synchronize(store, url, username, password, *, verify_commits=(), transport=
             timeout=httpx.Timeout(60, connect=10), follow_redirects=False,
             headers={"User-Agent": "PaperLibrary/0.1", "X-Requested-With": "XMLHttpRequest"},
         ) as client:
-            return _exchange(_Dav(client, endpoint), store, verify_commits, file_hash, before_repair)
+            yield _Dav(client, endpoint)
     except httpx.TransportError as exc:
         raise SyncError("Could not finish the Nextcloud exchange. Check the connection and retry.") from exc
     except OSError as exc:
         raise SyncError("Could not read or write a local sync file. Check storage and file access.") from exc
     except ValueError as exc:
         raise SyncError(f"Could not apply a library change. {exc}") from exc
+
+
+def synchronize(store, url, username, password, *, verify_commits=(), transport=None,
+                file_hash=_file_hash, before_repair=None):
+    """Exchange durable changes once and preserve all local work on failure."""
+    with _connection(url, username, password, transport) as dav:
+        return _exchange(dav, store, verify_commits, file_hash, before_repair)
+
+
+def fetch_attachment(store, url, username, password, digest, *, transport=None,
+                     file_hash=_file_hash, before_repair=None):
+    """Read one immutable attachment from the configured library without initializing or writing to DAV."""
+    _object_path(digest)
+    with _connection(url, username, password, transport) as dav:
+        if _library_id(dav.bytes("library.json")) != store.library_id:
+            raise SyncError("This PC and the Nextcloud folder contain different libraries.")
+        target = store.blob(digest)
+        installed = dav.download_pdf(digest, target, file_hash=file_hash,
+                                     before_replace=before_repair if target.is_file() else None)
+        store.complete_downloads([digest])
+        return installed
