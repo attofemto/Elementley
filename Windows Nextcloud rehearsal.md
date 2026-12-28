@@ -4,10 +4,10 @@ Use the same archive on a workstation, a laptop, and a third Windows PC. Compare
 
 ## Set up each PC
 
-Install 64-bit Python 3.11 or newer and have Edge or Chrome available. Extract the entire archive and open PowerShell in its `Elementley` folder. Setup uses the bundled PDF.js and citation assets and downloads Python dependencies once.
+Have Microsoft Edge or Google Chrome available. Extract the entire archive and open PowerShell in its `Elementley` folder. Setup uses the bundled launcher, PDF.js, and citation assets. It prepares a private 64-bit Python runtime if needed and downloads Python dependencies on the first run. Use the command below so you can set the rehearsal library home before launching Elementley.
 
 ```powershell
-PowerShell.exe -NoProfile -File .\setup.ps1 -BundledAssets
+PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -BundledAssets
 ```
 
 Use one shared rehearsal UUID for three PCs and a different UUID for the other reconnect order. Set the role independently on each PC. Use `workstation` and `laptop` as the first editor in the two runs. Give each run and role an empty library home.

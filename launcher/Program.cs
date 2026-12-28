@@ -233,13 +233,14 @@ internal static class Program
             throw new InvalidOperationException("Port 8765 is already in use, but it did not identify itself as Elementley.");
         }
 
-        var python = Path.Combine(AppDirectory, @".venv\Scripts\pythonw.exe");
+        var bundledPython = Path.Combine(AppDirectory, @"runtime\pythonw.exe");
+        var python = File.Exists(bundledPython) ? bundledPython : Path.Combine(AppDirectory, @".venv\Scripts\pythonw.exe");
         var bootstrap = Path.Combine(AppDirectory, @"launcher\start_backend.py");
         var assets = Path.Combine(AppDirectory, @"paper_library\static\vendor\pdf.mjs");
         if (!File.Exists(python) || !File.Exists(bootstrap) || !File.Exists(assets))
-            throw new InvalidOperationException("Run setup.ps1 in the Elementley app folder, then open the executable again.");
+            throw new InvalidOperationException("Repair the Elementley installation or run Install Elementley.cmd in a source checkout.");
 
-        var startInfo = HiddenStartInfo(python, Quote(bootstrap));
+        var startInfo = HiddenStartInfo(python, "-I -B " + Quote(bootstrap));
         startInfo.EnvironmentVariables["PAPER_LIBRARY_HOME"] = dataDirectory;
         using (var backend = Process.Start(startInfo))
         {

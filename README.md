@@ -10,13 +10,18 @@ Both views use a fictional demo library.
 
 ![Elementley PDF reader with a highlighted passage, annotation tools, and the Notes panel](docs/screenshots/pdf-reader.png)
 
-## Set up and start
+## Install on Windows
 
-Install 64-bit Python 3.11 or newer and Node.js 22.13 or newer. From this directory, run the following in PowerShell.
+Download [Elementley for Windows x64](dist/Elementley-0.1.0-win-x64.msi), open the MSI, and start **Elementley** from the Start menu. The 28 MB download installs about 103 MB of app files. The MSI includes Python, its libraries, the PDF viewer, and citation styles. You can install it offline after downloading it. The package installs for your Windows user and appears in **Settings → Apps → Installed apps**. Your paper library lives in `%LOCALAPPDATA%\Elementley`. OCR for scanned PDFs uses a separate Tesseract installation.
+
+## Run from a Git clone
+
+On x64 Windows, double-click **Install Elementley.cmd** in the project folder. Setup uses an internet connection to prepare a private Python runtime, install the app's libraries and browser assets, and build the launcher. Elementley opens when setup finishes. A clean install uses about 160 MB for the app and its runtimes. Your paper library and optional Tesseract use additional space.
+
+Run the installer again after updating the checkout. For setup from a terminal, run the following command. Pass `-Python` with the path to a 64-bit Python 3.11 or newer to use it when creating the app environment.
 
 ```powershell
-PowerShell.exe -NoProfile -File .\setup.ps1
-& .\Elementley.exe
+PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
 Double-click **Elementley.exe** to start the local backend and open Elementley in a dedicated Edge or Chrome window. Launch it again to return to the existing Elementley window. The executable uses the Python environment and assets in the app folder. To run it in a terminal instead, use `.\.venv\Scripts\python.exe -m paper_library` and open [Elementley](http://127.0.0.1:8765). Press **Ctrl+C** to stop a terminal run. The backend keeps watching the inbox and synchronizing after the browser window closes.
@@ -25,7 +30,7 @@ After you resize and close the dedicated window, Elementley restores its size th
 
 If the library folder is configured through a Windows junction, the launcher checks the underlying folder so it can reuse the running backend and dedicated browser profile.
 
-Setup creates an app-local Python environment and installs the pinned PDF.js browser bundle. It checks the SHA-256 digests of the upstream CSL styles and locale before installing them. PDF rendering and citation formatting use those local assets. Choose among APA 7, IEEE, ACS, Chicago author–date, Harvard (Cite Them Right), MLA 9, Nature, Vancouver (NLM), AMA 11, American Physical Society, Optica, and Science. [Citation Style Language styles](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e)
+Setup verifies the Python runtime archive, the pinned PDF.js browser bundle, and the CSL styles and locale before installing them. PDF rendering and citation formatting use those local assets. Choose among APA 7, IEEE, ACS, Chicago author–date, Harvard (Cite Them Right), MLA 9, Nature, Vancouver (NLM), AMA 11, American Physical Society, Optica, and Science. [Citation Style Language styles](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e)
 
 The default app data folder is `%LOCALAPPDATA%\Elementley`. Set `PAPER_LIBRARY_HOME` before launch to run with a separate library, for example when rehearsing migration or sync.
 The launcher checks the running backend's data folder before reusing it. If port 8765 is already serving another library, close that backend before opening the requested one.
@@ -38,6 +43,15 @@ $env:PAPER_LIBRARY_HOME = Join-Path $env:LOCALAPPDATA 'Elementley-Interop'
 For scanned pages, install Tesseract and make `tesseract.exe` available on the PATH used to launch the backend. A Conda installation at `.ocr-runtime` in the app folder also works. In **Settings**, choose installed OCR language codes, such as `eng` or `eng+ces`. [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
 
 Elementley refreshes the local full-text index when the PDF decoder or OCR runtime changes. The index is generated separately on each PC.
+
+## Rebuild the Windows MSI
+
+On x64 Windows, use Windows PowerShell with a .NET 8 or later runtime available through `dotnet`. From the repository root, run these two commands. The build downloads and verifies the pinned tools, Python runtime, dependency wheels, and frontend assets. It writes the MSI and its SHA-256 checksum to `dist/`. Pass `--output-directory` to build into another folder. For a new release, bump the version in `pyproject.toml` so Windows Installer can upgrade an existing installation.
+
+```powershell
+PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+& .\.venv\Scripts\python.exe .\installer\build_msi.py
+```
 
 ## Organize and annotate
 

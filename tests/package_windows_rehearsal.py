@@ -13,6 +13,7 @@ from verify_pdf_reader_browser import write_text_pdf
 APP = Path(__file__).resolve().parents[1]
 PACKAGE_FILES = (
     "Elementley.exe",
+    "Install Elementley.cmd",
     "setup.ps1",
     "pyproject.toml",
     "launcher/Program.cs",
