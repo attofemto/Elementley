@@ -12,12 +12,14 @@ Both views use a fictional demo library.
 
 ## Read on Android
 
-Install the [Android APK](dist/Elementley-0.2.0-android.apk) on Android 8 or later. You can install it over version 0.1.0. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
+Install the [Android APK](dist/Elementley-0.2.1-android.apk) on Android 8 or later. Install version 0.2.1 over 0.1.0 or 0.2.0 to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
 
 1. In Elementley on Android, paste the HTTPS **Sync folder URL** from the Windows settings. For a Nextcloud share link, leave **Username** blank and enter the share password. For an account WebDAV URL, use your username and app password.
-2. Tap **Connect to Nextcloud**. The app caches the library index, including metadata, collections and notes. Tap the refresh arrow for changes from the desktop. On a private network, the phone needs access to the Nextcloud server while connecting or opening an online PDF.
+2. Tap **Connect to Nextcloud**. Once Nextcloud verifies the library, Elementley encrypts the connection details and password on your phone using Android Keystore. The library opens immediately. Browse, search and open available PDFs while more papers, collections and notes appear. The progress bar counts changes, which can include many papers or just one edit.
 3. Search by title, authors, year, publication, DOI, citation key or tag. Tap a paper to see its abstract and files. **Open PDF** uses a temporary download. Swipe sideways to turn pages, pinch to zoom, or tap the page number to jump. **Notes** lists Elementley notes and highlights by page.
 4. Tap the download icon beside a paper to keep the main PDF. To keep a supplementary PDF, choose **Make available offline** under that file. Open **Offline** to read saved copies without a connection. Each download keeps the selected revision. If its desktop file is replaced, save the replacement separately.
+
+**Pause** stops the transfer and **Resume** continues with the verified changes already on your phone. The app retries temporary connection problems. If Android stops Elementley, reopen it to resume the initial load. Editing becomes available when the full library history has been checked. Use the refresh arrow for later changes from the desktop. On a private network, the phone needs access to Nextcloud when connecting or opening an online PDF.
 
 ### Highlight and comment on Android
 

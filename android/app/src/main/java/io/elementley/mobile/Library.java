@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 
 import okhttp3.OkHttpClient;
 
-/** One queue owns account, cache and file mutations, even when Android recreates an activity. */
+/** Serial catalog mutations, with an independent queue for opening and saving PDFs. */
 public final class Library extends Application {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -30,7 +30,21 @@ public final class Library extends Application {
     private File metadata, temporary;
     private OfflineShelf shelf;
     private Connection connection;
-    private Dav dav;
+    private volatile Dav dav;
+    private final ExecutorService files = Executors.newSingleThreadExecutor();
+    private File previewFile;
+    private int previewSize;
+    private Load load;
+    CatalogSync service;
+    String loadMessage;
+    int total, completed;
+    boolean incomplete;
+    private boolean resumeOnOpen;
+    private int retries;
+    private final Runnable retry = () -> {
+        resumeOnOpen = true;
+        resumeIfNeeded();
+    };
     MainActivity screen;
     ReaderActivity viewer;
     int pending;
@@ -49,6 +63,7 @@ public final class Library extends Application {
         temporary = new File(getCacheDir(), "reading");
         shelf = new OfflineShelf(new File(getNoBackupFilesDir(), "offline"));
         connection = new Connection(this);
+        previewFile = new File(metadata, "catalog.preview");
         run("Opening library…", () -> {
             File[] leftovers = temporary.listFiles();
             if (leftovers != null) {
@@ -57,18 +72,22 @@ public final class Library extends Application {
             List<OfflineShelf.Copy> local = shelf.list();
             ui.post(() -> copies = local);
             dav = connection.load();
-            installCatalog(Dav.cached(metadata));
+            openCatalog();
         });
     }
 
     private interface Job { void execute() throws Exception; }
 
     private void run(String label, Job job) {
+        run(worker, label, job);
+    }
+
+    private void run(ExecutorService queue, String label, Job job) {
         if (progress != null) return;
         progress = label;
         error = null;
         if (screen != null) screen.showProgress();
-        worker.execute(() -> {
+        queue.execute(() -> {
             try {
                 job.execute();
             } catch (Exception problem) {
@@ -80,6 +99,7 @@ public final class Library extends Application {
                     connected = dav != null;
                     progress = null;
                     if (screen != null) screen.render();
+                    resumeIfNeeded();
                 });
             }
         });
@@ -95,38 +115,211 @@ public final class Library extends Application {
         return "Could not complete the request. Check the library and available storage.";
     }
 
-    private void report(int count, int total) {
-        if (count % 10 == 0 || count == total) {
-            ui.post(() -> {
-                progress = "Reading library  ·  " + count + " / " + total;
-                if (screen != null) screen.showProgress();
-            });
+    private void openCatalog() throws IOException {
+        if (dav == null || Dav.libraryId(metadata) != null) {
+            installCatalog(Dav.cached(metadata));
+            return;
+        }
+        // The account is already verified. A partial manifest is never a writable head.
+        if (previewFile.isFile()) {
+            try (java.io.BufferedReader lines = Files.newBufferedReader(previewFile.toPath())) {
+                if (connection.libraryId.equals(lines.readLine())) {
+                    Catalog partial = Dav.preview(metadata, previewFile);
+                    previewSize = (int) lines.lines().count();
+                    ui.post(() -> catalog = partial);
+                }
+            } catch (IOException damaged) {
+                // A refresh revalidates the cached changes and repairs a broken checkpoint.
+                previewSize = 0;
+            }
+        }
+        ui.post(() -> {
+            incomplete = true;
+            resumeOnOpen = !paused();
+            loadMessage = resumeOnOpen ? "Resuming library…" : "Library loading paused";
+        });
+    }
+
+    private boolean paused() {
+        return getSharedPreferences("library", MODE_PRIVATE).getBoolean("paused", false);
+    }
+
+    private void paused(boolean value) {
+        getSharedPreferences("library", MODE_PRIVATE).edit().putBoolean("paused", value).apply();
+    }
+
+    boolean loading() { return load != null; }
+
+    void resumeIfNeeded() {
+        if (resumeOnOpen && ready && connected && screen != null && !loading() && progress == null) {
+            startLoad(null, null, null);
         }
     }
 
     void connect(String url, String user, String password) {
-        run("Connecting to Nextcloud…", () -> {
-            Dav remote = new Dav(url, user, password);
-            Catalog fresh = remote.refresh(metadata, this::report);
-            connection.save(url, user, password);
-            dav = remote;
-            installCatalog(fresh);
-        });
+        retries = 0;
+        startLoad(url, user, password);
     }
 
     void refresh() {
-        run("Checking Nextcloud…", () -> {
-            Catalog fresh = dav.refresh(metadata, this::report);
-            installCatalog(fresh);
-        });
+        if (connected) connect(null, null, null);
+    }
+
+    private void startLoad(String url, String user, String password) {
+        if (loading() || progress != null) return;
+        ui.removeCallbacks(retry);
+        resumeOnOpen = false;
+        paused(false);
+        error = null;
+        total = completed = 0;
+        loadMessage = url == null ? "Checking Nextcloud…" : "Connecting to Nextcloud…";
+        Load task = new Load();
+        load = task;
+        if (screen != null) screen.showProgress();
+        try {
+            startForegroundService(new Intent(this, CatalogSync.class));
+        } catch (IllegalStateException | SecurityException restricted) {
+            // Foreground transfers still work when Android limits background execution.
+        }
+        worker.execute(() -> task.execute(url, user, password));
+    }
+
+    void pauseLoad() {
+        if (load == null) return;
+        paused(true);
+        load.cancelled = true;
+        Dav active = load.remote;
+        if (active != null) active.cancelRefresh();
+        loadMessage = "Pausing…";
+        if (screen != null) screen.showProgress();
+    }
+
+    private final class Load implements Dav.Progress {
+        volatile boolean cancelled;
+        volatile Dav remote;
+        private ImportPreview preview;
+        private long lastUpdate;
+
+        void execute(String url, String user, String password) {
+            Exception failure = null;
+            try {
+                remote = url == null ? connection.load() : new Dav(url, user, password);
+                if (remote == null) throw new IOException("Please sign in again.");
+                if (cancelled) return;
+                String library = remote.checkLibrary(metadata, this);
+                if (cancelled) return;
+                if (connection.libraryId != null && !connection.libraryId.isEmpty()
+                        && !connection.libraryId.equals(library)) {
+                    throw new IOException("Disconnect before switching libraries.");
+                }
+                boolean initial = Dav.libraryId(metadata) == null;
+                if (url != null) {
+                    // Commit the encrypted account as soon as the descriptor is authenticated.
+                    connection.save(url, user, password, library);
+                    dav = new Dav(url, user, password);
+                }
+                ui.post(() -> {
+                    connected = true;
+                    incomplete = initial;
+                    if (screen != null) screen.render();
+                });
+                if (initial) preview = new ImportPreview(library, previewSize);
+                Catalog fresh = remote.refresh(metadata, this, library);
+                previewSize = 0;
+                previewFile.delete();
+                ui.post(() -> incomplete = false);
+                installCatalog(fresh);
+                cancelled = false;
+            } catch (Exception problem) {
+                failure = problem;
+                try {
+                    if (preview != null) checkpoint();
+                } catch (IOException ignored) {
+                    // The preceding atomic checkpoint remains readable.
+                }
+            } finally {
+                Exception result = failure;
+                ui.post(() -> finishLoad(result, cancelled));
+            }
+        }
+
+        @Override public void loaded(String path, JSONObject record) throws IOException {
+            if (preview == null || cancelled) return;
+            try {
+                preview.accept(path, record);
+            } catch (IOException | RuntimeException invalid) {
+                // A failed change may have applied only some of its fields. Never checkpoint it.
+                preview = null;
+                throw invalid;
+            }
+            if (preview.due(android.os.SystemClock.elapsedRealtime())) checkpoint();
+        }
+
+        private void checkpoint() throws IOException {
+            Catalog partial = preview.snapshot(previewFile, android.os.SystemClock.elapsedRealtime());
+            if (partial == null) return;
+            previewSize = preview.size();
+            ui.post(() -> {
+                if (load != this) return;
+                catalog = partial;
+                notifyChanges();
+            });
+        }
+
+        @Override public void update(int done, int count) {
+            if (done == count) preview = null;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (done > 1 && done != count && now - lastUpdate < 300) return;
+            lastUpdate = now;
+            post("Library changes  ·  " + done + " / " + count, done, count);
+        }
+
+        @Override public void stage(String message) { post(message, 0, 0); }
+
+        private void post(String message, int done, int count) {
+            ui.post(() -> {
+                if (load != this || cancelled) return;
+                loadMessage = message;
+                completed = done;
+                total = count;
+                if (screen != null) screen.showProgress();
+                if (service != null) service.update();
+            });
+        }
+    }
+
+    private void finishLoad(Exception failure, boolean stopped) {
+        load = null;
+        if (service != null) service.finish();
+        loadMessage = null;
+        if (stopped) {
+            if (connected) loadMessage = "Library loading paused";
+        } else if (failure != null) {
+            if (!connected) error = describe(failure);
+            else if (failure instanceof Dav.TransientFailure && retries < 3) {
+                loadMessage = "Connection interrupted. Retrying…";
+                ui.postDelayed(retry, 8000L << retries++);
+            } else loadMessage = describe(failure);
+        } else {
+            retries = 0;
+            paused(false);
+        }
+        if (screen != null) screen.render();
+        if (viewer != null) viewer.updateTools();
     }
 
     void disconnect() {
+        if (progress != null) return;
+        ui.removeCallbacks(retry);
+        resumeOnOpen = false;
+        if (loading()) pauseLoad();
         run("Removing data from this device…", () -> {
             if (!AnnotationOutbox.pending(metadata).isEmpty()) {
                 throw new IOException("Sync your saved comments and highlights over Wi-Fi before disconnecting.");
             }
             connection.clear();
+            previewSize = 0;
+            paused(false);
             dav = null;
             File[] records = metadata.listFiles();
             if (records != null) {
@@ -135,6 +328,8 @@ public final class Library extends Application {
             for (OfflineShelf.Copy copy : shelf.list()) shelf.remove(copy.digest);
             working = new Catalog();
             ui.post(() -> {
+                incomplete = false;
+                loadMessage = null;
                 catalog = new Catalog();
                 copies = Collections.emptyList();
                 pending = 0;
@@ -247,7 +442,7 @@ public final class Library extends Application {
     }
 
     void save(Catalog.Paper paper, Catalog.Attachment file) {
-        run("Saving PDF offline…", () -> {
+        run(files, "Saving PDF offline…", () -> {
             File download = dav.download(file.digest, temporary);
             try {
                 shelf.save(download, paper, file);
@@ -259,7 +454,7 @@ public final class Library extends Application {
     }
 
     void remove(String digest) {
-        run("Removing download…", () -> {
+        run(files, "Removing download…", () -> {
             shelf.remove(digest);
             updateCopies();
         });
@@ -272,7 +467,7 @@ public final class Library extends Application {
 
     void open(String digest, String title, String attachmentId) {
         OfflineShelf.Copy copy = saved(digest);
-        run("Opening PDF…", () -> {
+        run(files, "Opening PDF…", () -> {
             File pdf;
             if (copy == null) {
                 pdf = dav.download(digest, temporary);

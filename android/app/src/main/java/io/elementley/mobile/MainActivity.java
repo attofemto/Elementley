@@ -17,6 +17,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -30,8 +31,10 @@ public final class MainActivity extends Screen {
     private static final String[] TABS = {"Library", "Favorites", "Offline"};
     private static final int[] ICONS = {R.drawable.ic_library, R.drawable.ic_star, R.drawable.ic_saved};
     private Library library;
-    private LinearLayout root, body;
-    private TextView status, count, collection;
+    private LinearLayout root, body, banner;
+    private TextView status, count, collection, action;
+    private ProgressBar meter;
+    private Catalog displayed;
     private EditText url, user, password, search;
     private ListView list;
     private final Papers papers = new Papers();
@@ -55,7 +58,20 @@ public final class MainActivity extends Screen {
         status = text("", 14, BLUE, false);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(16), dp(10), dp(16), dp(10));
-        root.addView(status);
+        banner = row();
+        banner.addView(status, stretch());
+        action = text("", 14, BLUE, true);
+        action.setGravity(Gravity.CENTER);
+        action.setMinHeight(dp(48));
+        action.setPadding(dp(12), 0, dp(18), 0);
+        action.setOnClickListener(v -> {
+            if (library.loading()) library.pauseLoad();
+            else library.refresh();
+        });
+        banner.addView(action);
+        root.addView(banner);
+        meter = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        root.addView(meter, MATCH_PARENT, dp(4));
         root.addView(body, fill());
         content(root);
     }
@@ -64,9 +80,11 @@ public final class MainActivity extends Screen {
         super.onResume();
         library.screen = this;
         render();
+        library.resumeIfNeeded();
     }
 
     @Override protected void onPause() {
+        root.setKeepScreenOn(false);
         library.screen = null;
         super.onPause();
     }
@@ -81,15 +99,26 @@ public final class MainActivity extends Screen {
 
     void showProgress() {
         boolean busy = library.progress != null;
-        boolean failed = !busy && (library.error != null || library.syncError != null);
+        boolean loading = library.loading();
+        boolean showLoad = !busy && library.error == null && library.loadMessage != null;
+        boolean failed = !busy && (library.error != null || !showLoad && library.syncError != null);
         String message = busy ? library.progress : library.error;
-        if (message == null) message = library.annotationStatus();
-        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        if (message == null) message = showLoad ? library.loadMessage : library.annotationStatus();
+        root.setKeepScreenOn(loading && (!library.connected || library.incomplete));
+        banner.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        action.setVisibility(showLoad && (loading || library.connected) ? View.VISIBLE : View.GONE);
+        action.setText(loading ? "Pause" : "Resume");
+        meter.setVisibility(loading ? View.VISIBLE : View.GONE);
+        if (loading) {
+            meter.setIndeterminate(library.total == 0);
+            meter.setMax(Math.max(1, library.total));
+            meter.setProgress(library.completed);
+        }
         status.setText(message);
         status.setTextColor(failed ? ERROR : BLUE);
-        status.setBackgroundColor(failed ? 0xffffede9 : LIGHT);
+        banner.setBackgroundColor(failed ? 0xffffede9 : LIGHT);
         status.setOnClickListener(v -> {
-            if (!busy) {
+            if (!busy && !showLoad) {
                 if (library.error == null) library.requestUpload(true);
                 library.error = null;
                 showProgress();
@@ -108,7 +137,22 @@ public final class MainActivity extends Screen {
             else signIn();
         }
         if (hasLibrary) {
+            // Keep the same paper in view as batches are inserted above it.
+            int first = list.getFirstVisiblePosition();
+            View top = list.getChildAt(0);
+            String anchor = displayed != library.catalog && first > 0 && first < papers.getCount()
+                    && top != null && papers.getItem(first) instanceof Catalog.Paper p ? p.id : null;
+            int offset = top == null ? 0 : top.getTop();
             filter();
+            displayed = library.catalog;
+            if (anchor != null) {
+                for (int i = 0; i < papers.getCount(); i++) {
+                    if (papers.getItem(i) instanceof Catalog.Paper p && p.id.equals(anchor)) {
+                        list.setSelectionFromTop(i, offset);
+                        break;
+                    }
+                }
+            }
             if (position > 0) {
                 list.setSelection(position);
                 position = 0;
@@ -171,6 +215,8 @@ public final class MainActivity extends Screen {
     }
 
     private void browser() {
+        tabs.clear();
+        if (password != null) password.getText().clear();
         url = user = password = null;
         LinearLayout top = row();
         top.setPadding(dp(18), dp(6), dp(4), dp(4));
@@ -342,6 +388,10 @@ public final class MainActivity extends Screen {
                 default -> "No papers yet. Refresh after syncing your desktop library.";
             };
         }
+        if (library.incomplete && tab != 2) {
+            empty = query.isEmpty() && folder.isEmpty() && tab == 0
+                    ? "Papers will appear here as they load." : "No matches in the papers loaded so far.";
+        }
         ((TextView) list.getEmptyView()).setText(empty);
         papers.notifyDataSetChanged();
     }
@@ -375,7 +425,7 @@ public final class MainActivity extends Screen {
         paragraph(panel, paper.authors);
         paragraph(panel, citation(paper.year, paper.publication));
         if (paper.conflict) paragraph(panel, "Resolve pending changes on your PC.");
-        if (paper.attachments.isEmpty()) paragraph(panel, "No PDF attached");
+        if (paper.attachments.isEmpty()) paragraph(panel, library.incomplete ? "No PDF loaded yet" : "No PDF attached");
         for (Catalog.Attachment file : paper.attachments) {
             boolean saved = library.saved(file.digest) != null;
             boolean main = file == paper.main;

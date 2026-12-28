@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -18,6 +19,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -30,10 +32,16 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.SSLException;
+
+import okhttp3.Call;
 import okhttp3.Credentials;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -48,6 +56,18 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class Dav {
     public interface Progress {
         void update(int completed, int total);
+        default void stage(String message) {}
+        default void loaded(String path, JSONObject verifiedChange) throws IOException {}
+    }
+
+    static final class TransientFailure extends IOException {
+        TransientFailure(IOException cause) {
+            super("Nextcloud is temporarily unavailable. Verified changes are saved on this device.", cause);
+        }
+    }
+
+    private static final class OversizedRecord extends IOException {
+        OversizedRecord() { super("Oversized library record."); }
     }
 
     private static final Pattern IDENTIFIER = Pattern.compile("[0-9a-f]{32}");
@@ -59,11 +79,14 @@ public final class Dav {
             MediaType.parse("application/xml"));
     private static final int MAX_RECORD_BYTES = 64 * 1024 * 1024;
     private static final int WORKERS = 4;
+    private static final int MAX_RETRIES = 3;
     private static final String INDEX = "catalog.index";
     private final OkHttpClient client;
     private final HttpUrl root;
     private final String authorization;
     private final boolean canPublish;
+    private final Set<Call> metadataCalls = new HashSet<>();
+    private volatile boolean cancelled;
     private Remote uploadSnapshot;
 
     public Dav(String url, String username, String password) throws IOException {
@@ -118,20 +141,111 @@ public final class Dav {
         int code = response.code();
         for (int expected : accepted) if (code == expected) return response;
         response.close();
-        if (code == 401 || code == 403) throw new IOException("Check the Nextcloud credentials and folder permissions.");
-        if (code == 404 && built.url().equals(url("library.json"))) {
-            throw new IOException("Choose the Elementley sync folder. Sync it from the desktop app first.");
-        }
-        if (code >= 300 && code < 400) throw new IOException("Enter the final Nextcloud URL without a redirect.");
-        throw new IOException("Nextcloud could not complete the request (HTTP " + code + ").");
+        throw httpFailure(response);
     }
 
-    private static byte[] readMetadata(InputStream source) throws IOException {
+    private IOException httpFailure(Response response) {
+        int code = response.code();
+        if (code == 401 || code == 403) return new IOException("Check the Nextcloud credentials and folder permissions.");
+        if (code == 404 && response.request().url().equals(url("library.json"))) {
+            return new IOException("Choose the Elementley sync folder. Sync it from the desktop app first.");
+        }
+        if (code >= 300 && code < 400) return new IOException("Enter the final Nextcloud URL without a redirect.");
+        return new IOException("Nextcloud could not complete the request (HTTP " + code + ").");
+    }
+
+    // Cancel only the metadata reads for this session. A PDF or annotation upload
+    // can use the same OkHttp dispatcher, so dispatcher.cancelAll() is too broad.
+    void cancelRefresh() {
+        cancelled = true;
+        cancelReads();
+    }
+
+    private void cancelReads() {
+        Call[] calls;
+        synchronized (metadataCalls) {
+            calls = metadataCalls.toArray(new Call[0]);
+            metadataCalls.notifyAll();
+        }
+        for (Call call : calls) call.cancel();
+    }
+
+    private void checkCancelled() throws InterruptedIOException {
+        if (cancelled || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Library refresh cancelled.");
+        }
+    }
+
+    private void waitForRetry(long delay) throws InterruptedIOException {
+        synchronized (metadataCalls) {
+            checkCancelled();
+            try {
+                metadataCalls.wait(delay);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Library refresh cancelled.");
+            }
+            checkCancelled();
+        }
+    }
+
+    // Only retry idempotent metadata reads. XML, record and hash validation all
+    // happen after this returns, so a bad response cannot trigger a retry loop.
+    private byte[] metadata(Request request, int expected, Consumer<String> notice) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            Call call = client.newCall(request);
+            if (!canPublish) call.timeout().timeout(90, TimeUnit.SECONDS);
+            synchronized (metadataCalls) {
+                checkCancelled();
+                metadataCalls.add(call);
+            }
+            IOException failure;
+            boolean retryable = true;
+            long delay = 500L << attempt;
+            try (Response response = call.execute()) {
+                int code = response.code();
+                if (code == expected) return readMetadata(response.body().byteStream(), response.body().contentLength());
+                retryable = code == 408 || code == 429 || (code >= 500 && code < 600);
+                String retryAfter = response.header("Retry-After");
+                if (retryAfter != null && retryAfter.matches("[0-9]{1,6}")) {
+                    delay = Math.max(delay, Long.parseLong(retryAfter) * 1000L);
+                }
+                failure = httpFailure(response);
+            } catch (IOException problem) {
+                failure = problem;
+            } finally {
+                synchronized (metadataCalls) {
+                    metadataCalls.remove(call);
+                }
+            }
+            checkCancelled();
+            if (!retryable || canPublish || failure instanceof OversizedRecord || failure instanceof SSLException) {
+                throw failure;
+            }
+            if (attempt == MAX_RETRIES || delay > 10000) throw new TransientFailure(failure);
+            if (notice != null) notice.accept("Retrying Nextcloud…  " + (attempt + 1) + " / " + MAX_RETRIES);
+            waitForRetry(delay);
+        }
+    }
+
+    private static byte[] readMetadata(InputStream source, long length) throws IOException {
+        if (length > MAX_RECORD_BYTES) throw new OversizedRecord();
+        // Most entries have a Content-Length or a known local size. Allocate once
+        // instead of retaining a growing buffer and a second copy of the record.
+        if (length >= 0) {
+            byte[] result = new byte[(int) length];
+            for (int offset = 0; offset < length;) {
+                int count = source.read(result, offset, result.length - offset);
+                if (count < 0) throw new EOFException("Incomplete Nextcloud response.");
+                offset += count;
+            }
+            return result;
+        }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buffer = new byte[16384];
+        byte[] buffer = new byte[4096];
         int count;
         while ((count = source.read(buffer)) != -1) {
-            if (bytes.size() + count > MAX_RECORD_BYTES) throw new IOException("Oversized library record.");
+            if (bytes.size() + count > MAX_RECORD_BYTES) throw new OversizedRecord();
             bytes.write(buffer, 0, count);
         }
         return bytes.toByteArray();
@@ -139,14 +253,15 @@ public final class Dav {
 
     private byte[] get(String path) throws IOException {
         try (Response response = execute(request(path), 200)) {
-            return readMetadata(response.body().byteStream());
+            return readMetadata(response.body().byteStream(), response.body().contentLength());
         }
     }
 
-    private List<String> list(String path, boolean folders) throws IOException {
-        try (Response response = execute(request(path).method("PROPFIND", PROPERTIES).header("Depth", "1"), 207)) {
-            return DavListing.parse(response.request().url(), folders, readMetadata(response.body().byteStream()));
-        }
+    private List<String> list(String path, boolean folders, Progress progress) throws IOException {
+        Request request = request(path).method("PROPFIND", PROPERTIES).header("Depth", "1").build();
+        byte[] bytes = metadata(request, 207, progress == null ? null : progress::stage);
+        checkCancelled();
+        return DavListing.parse(request.url(), folders, bytes);
     }
 
     private static JSONObject parse(byte[] raw) throws IOException {
@@ -209,7 +324,12 @@ public final class Dav {
             hash.update(start);
             hash.update(bytes, after, bytes.length - after);
             if (!hex(hash.digest()).equals(id)) throw new IOException("Library record SHA-256 mismatch.");
-            JSONObject change = parse(bytes);
+            JSONObject change;
+            try {
+                change = History.parse(bytes);
+            } catch (JSONException invalid) {
+                throw new IOException("Invalid library metadata.", invalid);
+            }
             Object sequence = change.opt("seq");
             if (change.length() != 6 || !library.equals(change.opt("library"))
                     || !id.equals(change.opt("id")) || !actor.equals(change.opt("actor"))
@@ -222,8 +342,8 @@ public final class Dav {
         }
 
         JSONObject read(File directory, String library) throws IOException {
-            try (InputStream source = new FileInputStream(file(directory))) {
-                return verify(readMetadata(source), library);
+            try (FileInputStream source = new FileInputStream(file(directory))) {
+                return verify(readMetadata(source, source.getChannel().size()), library);
             }
         }
     }
@@ -231,6 +351,20 @@ public final class Dav {
     public static Catalog cached(File directory) throws IOException {
         File index = new File(directory, INDEX);
         if (!index.isFile()) return new Catalog();
+        return AnnotationOutbox.project(directory, readIndex(directory, index));
+    }
+
+    // A verified, causally closed preview is readable but cannot be used to
+    // acknowledge queued annotations or as the base for a new annotation.
+    static Catalog preview(File directory, File previewIndex) throws IOException {
+        try {
+            return Catalog.from(readIndex(directory, previewIndex));
+        } catch (JSONException invalid) {
+            throw new IOException("Invalid library preview.", invalid);
+        }
+    }
+
+    private static List<JSONObject> readIndex(File directory, File index) throws IOException {
         List<JSONObject> changes = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(index.toPath(), UTF_8)) {
             String library = checkLibraryId(reader.readLine());
@@ -241,7 +375,7 @@ public final class Dav {
                 changes.add(new Entry(entry).read(directory, library));
             }
         }
-        return AnnotationOutbox.project(directory, changes);
+        return changes;
     }
 
     private static void publish(File target, byte[] raw) throws IOException {
@@ -267,7 +401,8 @@ public final class Dav {
         }
     }
 
-    private Loaded readOrFetch(Entry entry, File directory, String library) throws IOException {
+    private Loaded readOrFetch(Entry entry, File directory, String library, Consumer<String> retry) throws IOException {
+        checkCancelled();
         if (entry.file(directory).isFile()) {
             try {
                 return new Loaded(entry, entry.read(directory, library), null);
@@ -275,12 +410,14 @@ public final class Dav {
                 // Repair a damaged local copy only after verifying its replacement.
             }
         }
-        byte[] bytes = get("commits/" + entry.path);
+        byte[] bytes = metadata(request("commits/" + entry.path).build(), 200, retry);
+        checkCancelled();
         return new Loaded(entry, entry.verify(bytes, library), bytes);
     }
 
-    private String remoteLibrary() throws IOException {
-        JSONObject descriptor = parse(get("library.json"));
+    private String remoteLibrary(Progress progress) throws IOException {
+        JSONObject descriptor = parse(metadata(request("library.json").build(), 200,
+                progress == null ? null : progress::stage));
         if (!Integer.valueOf(1).equals(descriptor.opt("format"))) throw new IOException("Unsupported library format.");
         return checkLibraryId(descriptor.optString("library"));
     }
@@ -298,12 +435,18 @@ public final class Dav {
         }
     }
 
-    private Remote scan() throws IOException {
+    private Remote scan(Progress progress) throws IOException {
         Remote remote = new Remote();
-        for (String actor : list("commits", true)) {
-            if (!IDENTIFIER.matcher(actor).matches()) continue;
+        if (progress != null) progress.stage("Scanning Nextcloud…");
+        List<String> actors = list("commits", true, progress);
+        actors.removeIf(actor -> !IDENTIFIER.matcher(actor).matches());
+        for (String actor : actors) {
+            checkCancelled();
+            if (progress != null) progress.stage("Scanning device " + (remote.actors.size() + 1)
+                    + " / " + actors.size() + " · " + remote.entries.size() + " changes found");
             remote.actors.put(actor, new HashMap<>());
-            for (String name : list("commits/" + actor, false)) {
+            for (String name : list("commits/" + actor, false, progress)) {
+                checkCancelled();
                 Matcher match = ENTRY.matcher(actor + "/" + name);
                 if (match.matches()) remote.add(new Entry(match));
             }
@@ -338,10 +481,10 @@ public final class Dav {
         if (raw.length > MAX_RECORD_BYTES) throw new IOException("Oversized annotation.");
         JSONObject change = parse(raw);
         Entry entry = annotationEntry(change, raw);
-        if (!remoteLibrary().equals(change.optString("library"))) {
+        if (!remoteLibrary(null).equals(change.optString("library"))) {
             throw new IOException("The queued annotation belongs to a different library.");
         }
-        if (uploadSnapshot == null) uploadSnapshot = scan();
+        if (uploadSnapshot == null) uploadSnapshot = scan(null);
         JSONArray parents = change.optJSONArray("parents");
         if (parents.length() == 0) throw new IOException("Missing annotation history.");
         for (int i = 0; i < parents.length(); i++) {
@@ -416,23 +559,47 @@ public final class Dav {
         }
     }
 
-    public Catalog refresh(File directory, Progress progress) throws IOException {
-        String library = remoteLibrary();
+    String checkLibrary(File directory) throws IOException {
+        return checkLibrary(directory, null);
+    }
+
+    String checkLibrary(File directory, Progress progress) throws IOException {
+        checkCancelled();
+        String library = remoteLibrary(progress);
+        checkCancelled();
+        checkLocalLibrary(directory, library);
+        return library;
+    }
+
+    private static void checkLocalLibrary(File directory, String library) throws IOException {
         String previous = libraryId(directory);
         if (previous != null && !previous.equals(library)) {
             throw new IOException("This folder contains a different library. Disconnect before switching libraries.");
         }
+    }
+
+    public Catalog refresh(File directory, Progress progress) throws IOException {
+        return refresh(directory, progress, checkLibrary(directory, progress));
+    }
+
+    Catalog refresh(File directory, Progress progress, String library) throws IOException {
+        checkCancelled();
+        checkLocalLibrary(directory, checkLibraryId(library));
         Files.createDirectories(directory.toPath());
-        Remote remote = scan();
+        Remote remote = scan(progress);
         List<Entry> entries = remote.entries;
+        // DAV does not define a listing order. Start older changes first so
+        // progressive readers can resolve parents without waiting for the tail.
+        entries.sort(Comparator.comparingLong((Entry entry) -> entry.seq).thenComparing(entry -> entry.actor));
         File index = new File(directory, INDEX);
-        if (previous != null) {
+        if (index.isFile()) {
             Set<String> paths = new HashSet<>();
             for (Entry entry : entries) paths.add(entry.path);
             try (BufferedReader reader = Files.newBufferedReader(index.toPath(), UTF_8)) {
                 reader.readLine();
                 String path;
                 while ((path = reader.readLine()) != null) {
+                    checkCancelled();
                     if (!paths.contains(path)) throw new IOException("Nextcloud is missing a prior change. Retry refresh.");
                 }
             }
@@ -440,20 +607,30 @@ public final class Dav {
         List<JSONObject> changes = new ArrayList<>();
         ExecutorService workers = Executors.newFixedThreadPool(WORKERS);
         CompletionService<Loaded> pending = new ExecutorCompletionService<>(workers);
+        AtomicReference<String> notice = new AtomicReference<>();
         try {
             if (progress != null) progress.update(0, entries.size());
             int submitted = 0;
             while (changes.size() < entries.size()) {
+                checkCancelled();
                 while (submitted < entries.size() && submitted - changes.size() < WORKERS) {
                     Entry entry = entries.get(submitted++);
-                    pending.submit(() -> readOrFetch(entry, directory, library));
+                    pending.submit(() -> readOrFetch(entry, directory, library, notice::set));
                 }
                 // Only the owning queue mutates the cache, even when another worker
                 // is still finishing a cancelled request during a disconnect.
-                Loaded result = pending.take().get();
+                String message = notice.getAndSet(null);
+                if (progress != null && message != null) progress.stage(message);
+                Future<Loaded> done = pending.poll(250, TimeUnit.MILLISECONDS);
+                if (done == null) continue;
+                Loaded result = done.get();
+                checkCancelled();
                 if (result.downloaded != null) publish(result.entry.file(directory), result.downloaded);
                 changes.add(result.change);
-                if (progress != null) progress.update(changes.size(), entries.size());
+                if (progress != null) {
+                    progress.loaded(result.entry.path, result.change);
+                    progress.update(changes.size(), entries.size());
+                }
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -463,12 +640,16 @@ public final class Dav {
             throw new IOException("Could not read the library metadata.", failed.getCause());
         } finally {
             workers.shutdownNow();
-            if (changes.size() < entries.size()) client.dispatcher().cancelAll();
+            if (changes.size() < entries.size()) cancelReads();
         }
         // Only a complete, replayable history replaces the previous offline index.
+        checkCancelled();
+        if (progress != null) progress.stage("Building library…");
+        checkCancelled();
         Catalog catalog = AnnotationOutbox.project(directory, changes);
         StringBuilder manifest = new StringBuilder(library).append('\n');
         for (Entry entry : entries) manifest.append(entry.path).append('\n');
+        checkCancelled();
         publish(index, manifest.toString().getBytes(UTF_8));
         AnnotationOutbox.acknowledge(directory, remote.ids);
         return catalog;

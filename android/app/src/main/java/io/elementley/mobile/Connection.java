@@ -24,6 +24,7 @@ final class Connection {
     private static final String STORE = "AndroidKeyStore";
     private static final String AES = "AES/GCM/NoPadding";
     private final AtomicFile settings;
+    String libraryId;
 
     Connection(Context context) {
         settings = new AtomicFile(new File(context.getNoBackupFilesDir(), "connection"));
@@ -46,9 +47,9 @@ final class Connection {
         return generator.generateKey();
     }
 
-    void save(String url, String username, String password) throws Exception {
+    void save(String url, String username, String password, String library) throws Exception {
         byte[] bytes = new JSONObject().put("url", url).put("username", username)
-                .put("password", password).toString().getBytes(UTF_8);
+                .put("password", password).put("library", library).toString().getBytes(UTF_8);
         Cipher cipher = Cipher.getInstance(AES);
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] encrypted = cipher.doFinal(bytes);
@@ -57,6 +58,7 @@ final class Connection {
             output.write(cipher.getIV());
             output.write(encrypted);
             settings.finishWrite(output);
+            libraryId = library;
         } catch (Exception error) {
             settings.failWrite(output);
             throw error;
@@ -69,11 +71,13 @@ final class Connection {
         Cipher cipher = Cipher.getInstance(AES);
         cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Arrays.copyOf(encrypted, 12)));
         JSONObject config = new JSONObject(new String(cipher.doFinal(encrypted, 12, encrypted.length - 12), UTF_8));
+        libraryId = config.optString("library", "");
         return new Dav(config.getString("url"), config.getString("username"), config.getString("password"));
     }
 
     void clear() throws Exception {
         settings.delete();
+        libraryId = null;
         keyStore().deleteEntry(KEY);
     }
 }

@@ -25,6 +25,9 @@ final class Catalog {
     AnnotationOutbox.State state;
 
     static String normalize(String value) {
+        int i = 0;
+        while (i < value.length() && value.charAt(i) < 128) i++;
+        if (i == value.length()) return value.toLowerCase(Locale.ROOT);
         return MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD))
                 .replaceAll("").toLowerCase(Locale.ROOT);
     }
@@ -98,7 +101,10 @@ final class Catalog {
     }
 
     static Catalog from(List<JSONObject> verifiedCommits) throws JSONException {
-        History history = History.replay(verifiedCommits);
+        return from(History.replay(verifiedCommits));
+    }
+
+    static Catalog from(History history) throws JSONException {
         Catalog catalog = new Catalog();
         Map<String, Paper> byId = new HashMap<>();
         for (History.Row row : history.rows("article")) {
@@ -174,6 +180,9 @@ final class Catalog {
             files.put(file.id, file);
             paper.attachments.add(file);
         }
+        // The published lists support concurrent reads. Populate each in a single
+        // copy, even when an imported paper has thousands of highlights.
+        Map<Attachment, List<JSONObject>> annotations = new HashMap<>();
         for (History.Row row : history.rows("annotation")) {
             JSONObject data = row.data.optJSONObject("data");
             if (data == null) continue;
@@ -184,8 +193,9 @@ final class Catalog {
                 String key = keys.next();
                 mark.put(key, data.get(key));
             }
-            file.annotations.add(mark.put("id", row.id));
+            annotations.computeIfAbsent(file, key -> new ArrayList<>()).add(mark.put("id", row.id));
         }
+        annotations.forEach((file, marks) -> file.annotations.addAll(marks));
         for (Paper paper : papers) {
             for (Attachment file : paper.attachments) {
                 if (file.priority == 2) continue;

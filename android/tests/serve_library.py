@@ -4,9 +4,11 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import posixpath
 import re
 import sys
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -63,7 +65,7 @@ def fixture_id(name):
     return stable_id("android-reader-demo", name)
 
 
-def populate(store):
+def populate(store, papers=3, batch_size=1):
     store.actor = fixture_id("device")
     store.set_library_id(fixture_id("library"))
     parent, child = fixture_id("Photonics"), fixture_id("Waveguides")
@@ -72,13 +74,13 @@ def populate(store):
         operation("collection", child, "name", "Waveguides"),
         operation("collection", child, "parent_id", parent),
     ])
-    papers = [
+    examples = [
         ("Mapping light in optical fibers", ["Chen, Kai", "Franco, Ana"], 2025, child,
          ["Optical fibers.pdf", "Calibration tables.pdf"]),
         ("A compact pulse spectrometer", ["Lin, Ada"], 2024, parent, ["Spectrometer.pdf"]),
         ("Measuring thin films", ["Shah, Dev"], 2023, None, []),
     ]
-    for title, authors, year, folder, files in papers:
+    for title, authors, year, folder, files in examples:
         paper = fixture_id(title)
         metadata = {
             "title": title, "authors": authors, "year": year, "publication": "Optics Quarterly",
@@ -105,6 +107,25 @@ def populate(store):
                     "color": [1.0, 0.85, 0.2],
                 }))
         store.commit(ops)
+
+    # Keep the three original reader examples first. Synthetic records add
+    # metadata traffic only, with deterministic IDs across interrupted runs.
+    pending = []
+    for number in range(len(examples) + 1, papers + 1):
+        paper = fixture_id(f"paper-{number}")
+        metadata = {
+            "title": f"Optical measurements in sample {number:05d}",
+            "authors": ["Taylor, Alex", "Singh, Isha", "Diaz, Cris"],
+            "year": 2020, "added_at": "2020-06-01T10:00:00Z",
+            "publication": "Synthetic Measurements", "tags": ["test", "sample"],
+            "citation_key": f"Sample{number}",
+            "abstract": "Instrument readings cover several sample positions and wavelengths. " * 16,
+        }
+        pending.extend(operation("article", paper, field, value) for field, value in metadata.items())
+        pending.append(operation("membership", f"{child}:{paper}", "present", True))
+        if (number - len(examples)) % batch_size == 0 or number == papers:
+            store.commit(pending)
+            pending = []
 
 
 def library_files(store):
@@ -159,6 +180,8 @@ class Fixture(BaseHTTPRequestHandler):
         if data is None:
             self.send_error(404)
             return
+        if self.server.delay and self.path.startswith(f"{ROOT}/commits/"):
+            time.sleep(self.server.delay)
         mime = "application/pdf" if self.path.endswith(".pdf") else "application/json"
         self.reply(200, mime, data)
 
@@ -250,11 +273,17 @@ class Fixture(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=19281)
+    parser.add_argument("--papers", type=int, default=3, help="Total papers, including the three reader examples")
+    parser.add_argument("--batch-size", type=int, default=1, help="Synthetic papers per added change record")
+    parser.add_argument("--delay", type=float, default=0, help="Seconds to delay each change download")
     args = parser.parse_args()
+    if args.papers < 3 or args.batch_size < 1 or not math.isfinite(args.delay) or args.delay < 0:
+        parser.error("Use at least three papers, a positive batch size and a nonnegative delay.")
     with TemporaryDirectory(prefix="elementley-mobile-") as directory:
         store = Store(Path(directory))
         with closing(store.db), ThreadingHTTPServer(("127.0.0.1", args.port), Fixture) as server:
-            populate(store)
+            populate(store, args.papers, args.batch_size)
+            server.delay = args.delay
             server.store = store
             server.files = library_files(store)
             server.folders = {ROOT, f"{ROOT}/commits", f"{ROOT}/staging",

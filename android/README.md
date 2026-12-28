@@ -2,6 +2,10 @@
 
 This standalone reader uses the Windows app’s format 1 Nextcloud library. It reads `library.json` and the change records under `commits/`, checks their identities, and rebuilds the catalog on the phone. Refresh reuses verified metadata and rejects incomplete histories.
 
+After a successful descriptor check, the app encrypts the URL, username, password and library ID using an Android Keystore key. They are stored in the app’s private no-backup directory. Disconnect removes the saved connection and its key. Installing the APK over a signed release preserves the existing sign-in. If the older version never finished connecting, enter the password once after upgrading.
+
+During the initial load, a foreground service keeps metadata transfers running when you lock the screen. The library displays batches of verified changes once their parents are available. The read-only preview uses a separate checkpoint. Only a complete history can replace the writable index or acknowledge pending annotations. Pause saves progress, and an interrupted load resumes when you reopen the app. A network failure leaves the cached library available. Tap **Resume** if automatic retries run out.
+
 Opening a file fetches the selected `objects/<sha256>.pdf` into private temporary storage and checks its SHA-256. Closing the reader removes the temporary download. Startup clears interrupted downloads. Explicit downloads live in private app storage with a snapshot of the paper title and filename. They stay available if a desktop edit replaces the source PDF.
 
 Android draws the shared annotations over the original PDF. PDFBox supplies text positions and crop geometry. Text selection requires a text layer. Scans support point comments. Signed, locked, conflicted and detached revisions are read-only.
@@ -46,3 +50,15 @@ adb -e reverse tcp:19281 tcp:19281
 5. Restore the port forward with `adb -e reverse tcp:19281 tcp:19281`. Run `adb -e shell svc wifi disable`. Select a phrase using **Highlight**, attach a comment and add a standalone comment. Confirm that the queue survives a restart and no changes upload over mobile data.
 6. Put Elementley in the background and run `adb -e shell svc wifi enable`. Check the server log for one accepted change per edit, zero PDF transfers during publication and an empty pending queue after refresh.
 7. Remove the download. Check that **Offline** is empty and the paper remains in **Library**. Stop the fixture with Ctrl+C.
+
+### Rehearse a large library and interrupted sign-in
+
+Use a fresh disposable emulator or disconnect from the synthetic library. Run the fixture below instead of the three-paper example and use the same port forwarding and sign-in instructions.
+
+```powershell
+.\.venv\Scripts\python.exe android\tests\serve_library.py --port 19281 --papers 2000 --batch-size 1 --delay 0.07
+```
+
+- Search for `franco` and open the PDF while the paper count is still growing. Editing should be disabled during the initial import.
+- Pause, relaunch and resume. Lock the screen for several seconds and verify that the count advances. Run `adb -e shell am force-stop io.elementley.mobile` mid-transfer. Reopen the app and check that the cached papers appear without entering credentials.
+- Remove the port forward for several seconds, then restore it. The app should show the interruption, keep partial results and eventually show 2,000 papers. Disconnect and verify that relaunching shows an empty sign-in form.

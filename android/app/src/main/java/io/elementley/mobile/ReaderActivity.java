@@ -237,7 +237,7 @@ public final class ReaderActivity extends Screen {
             for (Catalog.Attachment file : paper.attachments) {
                 if (file.id.equals(attachment) && file.digest.equals(digest)) {
                     notes.addAll(file.annotations);
-                    page.editable = page.space != null && !locked && !file.conflict && !paper.trashConflict;
+                    page.editable = !library.incomplete && page.space != null && !locked && !file.conflict && !paper.trashConflict;
                 }
             }
         }
@@ -273,8 +273,10 @@ public final class ReaderActivity extends Screen {
         highlight.setText(selected ? "Save highlight" : "Highlight");
         cancel.setVisibility((highlighting || placing) && !saving ? View.VISIBLE : View.GONE);
         String label = library.annotationStatus();
-        if (saving) label = "Saving on this device…";
+        if (saving && library.loading()) label = "Waiting for library refresh to finish before saving…";
+        else if (saving) label = "Saving on this device…";
         else if (page.space == null && !extractionFailed) label = "Preparing page…";
+        else if (library.incomplete) label = "Editing is available after the library finishes loading.";
         else if (!page.editable) label = "This PDF is available for reading only.";
         else if (placing) label = "Tap the page to place your comment.";
         else if (selected) label = "Save the selection or attach a comment.";

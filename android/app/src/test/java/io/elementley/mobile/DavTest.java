@@ -1,5 +1,7 @@
 package io.elementley.mobile;
 
+import org.json.JSONObject;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -8,6 +10,7 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.security.MessageDigest;
@@ -17,6 +20,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Credentials;
@@ -24,6 +30,7 @@ import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.*;
@@ -36,6 +43,7 @@ public class DavTest {
     private static final String PDF = "%PDF-1.7\nSynthetic content\n%%EOF";
     private static final String SHARE = "/cloud/public.php/dav/files/a-b_c";
     private final Map<String, String> commits = new ConcurrentHashMap<>();
+    private final Map<String, MockResponse> failOnce = new ConcurrentHashMap<>();
     private final AtomicInteger metadataRequests = new AtomicInteger();
     private final AtomicInteger objectRequests = new AtomicInteger();
     private volatile String root = SHARE;
@@ -103,6 +111,8 @@ public class DavTest {
             return response.setResponseCode(401);
         }
         String relative = path.substring(root.length() + 1);
+        MockResponse failure = failOnce.remove(relative);
+        if (failure != null) return failure;
         if (request.getMethod().equals("PROPFIND") && "1".equals(request.getHeader("Depth"))) {
             StringBuilder rows = new StringBuilder(entry(path + "/", true));
             if (relative.equals("commits")) {
@@ -153,6 +163,122 @@ public class DavTest {
         assertThrows(IOException.class, () -> Dav.cached(directory));
         assertEquals("Updated", dav.refresh(directory, null).papers.get(0).title);
         assertEquals(3, metadataRequests.get());
+    }
+
+    @Test public void transientFailuresRetryOnlyTheAffectedMetadataRead() throws Exception {
+        add(1, null, "Recovered");
+        String path = ACTOR + "/" + commits.keySet().iterator().next();
+        failOnce.put("library.json", new MockResponse().setResponseCode(503));
+        failOnce.put("commits", new MockResponse().setResponseCode(429));
+        failOnce.put("commits/" + ACTOR, new MockResponse().setResponseCode(408));
+        failOnce.put("commits/" + path, new MockResponse().setBody(commits.values().iterator().next())
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
+        List<String> stages = new ArrayList<>();
+        Thread owner = Thread.currentThread();
+        Dav.Progress observer = new Dav.Progress() {
+            @Override public void stage(String message) {
+                assertSame(owner, Thread.currentThread());
+                stages.add(message);
+            }
+            @Override public void loaded(String name, JSONObject change) {
+                assertSame(owner, Thread.currentThread());
+                assertEquals(path, name);
+                assertTrue(new File(directory, change.optString("id") + ".json").isFile());
+                stages.add("loaded");
+            }
+            @Override public void update(int count, int total) {
+                if (count > 0) assertEquals("loaded", stages.get(stages.size() - 1));
+            }
+        };
+        String id = dav.checkLibrary(directory, observer);
+        assertEquals(LIBRARY, id);
+        assertEquals("Recovered", dav.refresh(directory, observer, id).papers.get(0).title);
+        assertTrue(stages.get(0).startsWith("Retrying"));
+        assertTrue(stages.get(stages.size() - 1).startsWith("Building"));
+        assertTrue(failOnce.isEmpty());
+        assertEquals(8, server.getRequestCount()); // Includes the four failed requests.
+        assertEquals(0, objectRequests.get());
+    }
+
+    @Test public void credentialsIntegrityAndLongServerBackoffAreDistinguished() throws Exception {
+        for (int code : new int[]{401, 403, 404}) {
+            failOnce.put("library.json", new MockResponse().setResponseCode(code));
+            IOException error = assertThrows(IOException.class, () -> dav.checkLibrary(directory));
+            assertFalse(error instanceof Dav.TransientFailure);
+        }
+        assertEquals(3, server.getRequestCount());
+        failOnce.put("library.json", new MockResponse().setResponseCode(503).setHeader("Retry-After", "90"));
+        assertThrows(Dav.TransientFailure.class, () -> dav.checkLibrary(directory));
+        assertEquals(4, server.getRequestCount());
+        add(1, null, "Intact");
+        commits.replaceAll((key, raw) -> raw.replace("Intact", "Damaged"));
+        IOException error = assertThrows(IOException.class, () -> dav.refresh(directory, null));
+        assertFalse(error instanceof Dav.TransientFailure);
+        assertEquals(1, metadataRequests.get());
+        assertNull(Dav.libraryId(directory));
+    }
+
+    @Test public void cancelAbortsBlockedMetadataReadAndLeavesPdfClientUsable() throws Exception {
+        failOnce.put("library.json", new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        FutureTask<String> blocked = new FutureTask<>(() -> dav.checkLibrary(directory));
+        new Thread(blocked).start();
+        assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+        dav.cancelRefresh();
+        ExecutionException stopped = assertThrows(ExecutionException.class, () -> blocked.get(3, TimeUnit.SECONDS));
+        assertTrue(stopped.getCause() instanceof InterruptedIOException);
+        assertEquals(1, server.getRequestCount());
+        assertEquals(digest, Dav.sha256(dav.download(digest, directory)));
+    }
+
+    @Test public void resumeReusesVerifiedRecordsWithoutPublishingPartialIndex() throws Exception {
+        String previous = null;
+        for (int sequence = 1; sequence <= 12; sequence++) previous = add(sequence, previous, "Title " + sequence);
+        List<String> saved = new ArrayList<>();
+        Dav.Progress observer = new Dav.Progress() {
+            @Override public void loaded(String path, JSONObject change) {
+                saved.add(path);
+            }
+            @Override public void update(int count, int total) {
+                assertEquals(saved.size(), count);
+                if (count == 4) dav.cancelRefresh();
+            }
+        };
+        assertThrows(InterruptedIOException.class, () -> dav.refresh(directory, observer));
+        assertEquals(4, saved.size());
+        assertEquals(4, directory.listFiles().length);
+        assertNull(Dav.libraryId(directory));
+        assertTrue(Dav.cached(directory).papers.isEmpty());
+        // A fresh job can read all four files locally, whatever order the
+        // outstanding network calls completed in. Fail any duplicate GET.
+        for (String path : saved) failOnce.put("commits/" + path, new MockResponse().setResponseCode(403));
+        Dav resumed = new Dav(origin + SHARE, user, "test");
+        List<Integer> counts = new ArrayList<>();
+        Catalog catalog = resumed.refresh(directory, (count, total) -> counts.add(count));
+        assertEquals("Title 12", catalog.papers.get(0).title);
+        assertEquals(13, counts.size());
+        assertEquals(4, failOnce.size());
+        assertEquals(0, objectRequests.get());
+    }
+
+    @Test public void previewReadsOnlyCachedVerifiedRecordsAndCannotPublishAnnotations() throws Exception {
+        add(1, null, "Preview");
+        List<String> manifest = new ArrayList<>();
+        manifest.add(LIBRARY);
+        assertThrows(InterruptedIOException.class, () -> dav.refresh(directory, new Dav.Progress() {
+            @Override public void loaded(String path, JSONObject change) {
+                manifest.add(path);
+                dav.cancelRefresh();
+            }
+            @Override public void update(int count, int total) {}
+        }));
+        File preview = new File(directory, "preview.index");
+        Files.write(preview.toPath(), manifest, UTF_8);
+        Catalog partial = Dav.preview(directory, preview);
+        assertEquals("Preview", partial.papers.get(0).title);
+        assertNull(partial.state);
+        assertNull(Dav.libraryId(directory));
+        assertEquals(1, metadataRequests.get());
+        assertEquals(0, objectRequests.get());
     }
 
     @Test public void selectedFileIsVerifiedAndFailedDownloadLeavesNoBytes() throws Exception {
