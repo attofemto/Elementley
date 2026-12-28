@@ -22,6 +22,51 @@ REPLACEMENT = "Revised fringe contrast measurements."
 NOTE = "Remote observation"
 
 
+def verify_older_settings(browser, root):
+    """Simulate both older settings schemas while serving the current web UI."""
+    pdf_defaults = {"pdf_default_layout", "pdf_default_zoom_mode", "pdf_default_zoom_percent"}
+    for unsupported in ({"mirror_documents"} | pdf_defaults, {"mirror_documents"}):
+        def older_settings(route):
+            if route.request.method == "PATCH" and unsupported.intersection(route.request.post_data_json):
+                route.fulfill(status=400, json={"detail": "Unknown settings"})
+                return
+            response = route.fetch()
+            payload = {key: value for key, value in response.json().items() if key not in unsupported}
+            route.fulfill(response=response, json=payload)
+
+        with (
+            patch("paper_library.api.keyring.get_password", return_value="fixture"),
+            patch("paper_library.api.keyring.set_password") as save_password,
+            isolated_app(root / f"older-settings-{len(unsupported)}") as (url, client),
+            isolated_page(browser, url) as page,
+        ):
+            page.route(url + API + "/settings", older_settings)
+            page.locator('[data-view="settings"]').click()
+            warning = page.locator("#settings-compatibility")
+            expect(warning).to_be_visible()
+            expect(warning).to_contain_text("restart the background process")
+            for name in unsupported:
+                expect(page.locator(f'[name="{name}"]')).to_be_disabled()
+            for name in pdf_defaults - unsupported:
+                expect(page.locator(f'[name="{name}"]')).to_be_enabled()
+            page.locator('[name="webdav_url"]').fill(_URL)
+            page.locator('[name="webdav_username"]').fill("user")
+            page.locator('[name="webdav_password"]').fill("fixture")
+            checkbox = page.locator('[name="auto_mark_read"]')
+            for value in (True, False):
+                checkbox.set_checked(value)
+                with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith("/settings")) as saved:
+                    page.get_by_role("button", name="Save settings").click()
+                assert saved.value.ok
+                body = saved.value.request.post_data_json
+                assert unsupported.isdisjoint(body) and body["auto_mark_read"] is value
+                assert ("webdav_password" in body) is value
+                expect(page.locator('[name="webdav_password"]')).to_have_value("")
+                expect(warning).to_be_visible()
+                assert client.get(API + "/settings").json()["auto_mark_read"] is value
+            save_password.assert_called_once()
+
+
 def verify(browser, root):
     remote = TrackingFolder()
     source = root / "experiment.pdf"
@@ -44,6 +89,7 @@ def verify(browser, root):
             page.locator('[data-view="settings"]').click()
             switch = page.get_by_role("checkbox", name="Keep all documents offline on this PC")
             expect(switch).to_be_checked()
+            expect(page.locator("#settings-compatibility")).to_be_hidden()
             switch.uncheck()
             page.locator('[name="webdav_url"]').fill(_URL)
             page.locator('[name="webdav_username"]').fill("user")
@@ -97,8 +143,9 @@ def main():
             channel=None if args.browser_executable else args.channel, executable_path=args.browser_executable,
         )
         try:
+            verify_older_settings(browser, Path(directory))
             verify(browser, Path(directory))
-            print(f"Chromium {browser.version} verified on-demand sync, offline reopening and explicit PDF updates.")
+            print(f"Chromium {browser.version} verified older settings, on-demand sync, offline reopening and explicit PDF updates.")
         finally:
             browser.close()
 

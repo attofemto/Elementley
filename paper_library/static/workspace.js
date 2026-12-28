@@ -152,6 +152,7 @@ export function renderSettings(settings, target, update, reloadLibrary) {
   target.innerHTML = `${heading("Settings")}
     <div class="settings-grid">
     <form id="settings-form" class="stack">
+      <p class="warning" id="settings-compatibility" role="status" hidden>An older Elementley background process is running. You can still save the available settings. To enable the disabled options, restart the background process or restart Windows, then reopen Elementley. Closing the window alone leaves the process running.</p>
       <section class="panel"><h2>Local folders</h2><div class="stack">
         ${field("Watched inbox", "inbox", settings.inbox, 'placeholder="C:\\Papers\\Inbox"')}
         ${field("Managed PDFs", "managed", settings.managed)}
@@ -188,20 +189,32 @@ export function renderSettings(settings, target, update, reloadLibrary) {
     <section class="panel"><h2>Migrate from Mendeley</h2><p class="muted">Import your existing metadata, collections, and matched local PDFs once.</p><div class="button-row start"><button type="button" class="button secondary" data-migrate>Open migration</button></div></section>
     </div>`;
   const form = target.querySelector("#settings-form");
+  // A running backend can serve updated static files before it restarts.
+  // GET advertises its supported settings, except for the write-only password.
+  const supported = (name) => name === "webdav_password" || Object.hasOwn(settings, name);
+  const unsupported = [...form.elements].filter((control) => control.name && !supported(control.name));
+  form.querySelector("#settings-compatibility").hidden = !unsupported.length;
+  for (const control of unsupported) {
+    control.disabled = true;
+    control.setAttribute("aria-describedby", "settings-compatibility");
+  }
+  if (!supported("mirror_documents")) {
+    form.querySelector("#mirror-documents-hint").textContent = "Restart Elementley’s background process to enable on-demand downloads.";
+  }
   const zoomMode = form.elements.namedItem("pdf_default_zoom_mode");
   const zoomPercent = form.elements.namedItem("pdf_default_zoom_percent");
   function showFixedZoom() {
-    zoomPercent.disabled = zoomMode.value !== "fixed";
-    zoomPercent.closest("label").hidden = zoomPercent.disabled;
+    zoomPercent.disabled = !supported(zoomPercent.name) || zoomMode.value !== "fixed";
+    zoomPercent.closest("label").hidden = zoomMode.value !== "fixed";
   }
   zoomMode.addEventListener("change", showFixedZoom);
   showFixedZoom();
   listenForm(form, async (data) => {
     const body = Object.fromEntries([...data].filter(([key, value]) => key !== "webdav_password" || value !== "").map(([key, value]) => [key, String(value).trim()]));
-    body.recycle_inbox = data.has("recycle_inbox");
-    body.auto_mark_read = data.has("auto_mark_read");
-    body.mirror_documents = data.has("mirror_documents");
-    const shortcut = body.shortcut;
+    for (const checkbox of form.querySelectorAll('input[type="checkbox"][name]:enabled')) {
+      body[checkbox.name] = data.has(checkbox.name);
+    }
+    const shortcut = body.shortcut || "";
     if (shortcut && !/^(?:(?:Ctrl|Alt|Shift|Meta)\+)+[A-Z0-9]$/i.test(shortcut)) throw new Error("Enter a shortcut such as Ctrl+Shift+Y.");
     const modifiers = shortcut.toLowerCase().split("+").slice(0, -1);
     if (modifiers.length !== new Set(modifiers).size || (shortcut && !modifiers.some((key) => key !== "shift"))) {

@@ -411,7 +411,13 @@ def _listed_object(entries, digest):
     return is_folder is not None
 
 
-def _exchange(dav, store, verify_commits, file_hash, before_repair):
+def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
+    def checkpoint():
+        # Leave completed commits intact. No interruption inside a file publication.
+        if stop is not None and stop.is_set():
+            raise SyncError("Elementley is closing. Sync will resume on the next launch.")
+
+    checkpoint()
     mirror = store.setting("mirror_documents", True) if hasattr(store, "setting") else True
 
     def mirror_enabled():
@@ -440,6 +446,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
     deferred = set()
     repaired = 0
     for digest in sorted(checked_downloads):
+        checkpoint()
         listed = _listed_object(remote_objects, digest)
         path = store.blob(digest)
         if digest in pending and not path.is_file():
@@ -457,14 +464,20 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
         if digest in pending and digest not in deferred:
             store.complete_downloads([digest], backfill=True)
 
-    downloads = {key: _read_commit(dav, entry, key, library) for key, entry in remote.items() if key not in local}
+    downloads = {}
+    for key, entry in remote.items():
+        if key not in local:
+            checkpoint()
+            downloads[key] = _read_commit(dav, entry, key, library)
     uploads = {key: change for key, change in local.items() if key not in remote}
     unpublished_objects = {
         digest for change in uploads.values() for digest in store.object_refs(change)
     } if downloads else set()
     downloaded = 0
     for change in _ready(downloads, set(local)):
+        checkpoint()
         for digest in store.object_refs(change) - checked_downloads:
+            checkpoint()
             _object_path(digest)
             path = store.blob(digest)
             checked_downloads.add(digest)
@@ -490,7 +503,9 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
     checked_uploads = pending - deferred
     actors = set()
     for change in _ready(uploads, set(remote)):
+        checkpoint()
         for digest in store.object_refs(change) - checked_uploads - deferred:
+            checkpoint()
             _object_path(digest)
             repaired += int(dav.upload_pdf(digest, store.blob(digest), file_hash=file_hash, before_repair=before_repair))
             checked_uploads.add(digest)
@@ -506,6 +521,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair):
         published.add(change["id"])
 
     for key in verify_commits:
+        checkpoint()
         if key not in local or key not in remote or key in published:
             continue
         change = local[key]
@@ -547,10 +563,10 @@ def _connection(url, username, password, transport):
 
 
 def synchronize(store, url, username, password, *, verify_commits=(), transport=None,
-                file_hash=_file_hash, before_repair=None):
+                file_hash=_file_hash, before_repair=None, stop=None):
     """Exchange durable changes once and preserve all local work on failure."""
     with _connection(url, username, password, transport) as dav:
-        return _exchange(dav, store, verify_commits, file_hash, before_repair)
+        return _exchange(dav, store, verify_commits, file_hash, before_repair, stop)
 
 
 def fetch_attachment(store, url, username, password, digest, *, transport=None,

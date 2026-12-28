@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
 import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=38f98fa24b31";
-import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=127681fc388f";
+import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=5e24a810d8d9";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";

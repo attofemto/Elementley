@@ -51,7 +51,7 @@ Removing a download affects only this phone. **Sign in again** updates credentia
 
 ## Install on Windows
 
-1. Download [Elementley 0.1.2 for Windows x64](dist/Elementley-0.1.2-win-x64.msi) and open the MSI. Close any running copy of Elementley before upgrading. [SHA-256 checksum](dist/Elementley-0.1.2-win-x64.msi.sha256)
+1. Download [Elementley 0.1.3 for Windows x64](dist/Elementley-0.1.3-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.3-win-x64.msi.sha256)
 2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
 3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
@@ -62,8 +62,14 @@ The 28 MB download installs about 103 MB of app files. The MSI includes Python, 
 For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
 ```bat
-msiexec.exe /i ".\Elementley-0.1.2-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
+msiexec.exe /i ".\Elementley-0.1.3-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
+
+### Upgrade or uninstall on Windows
+
+Starting with 0.1.3, the MSI stops the installed background process before replacing or removing its files. The check also runs when you repair the installation or choose a different installation folder during an upgrade. It works even if you closed the window earlier. If setup cannot safely stop a busy process, let it finish and retry. The MSI leaves your separate library and settings in place.
+
+After an upgrade, open **Elementley** from the Start menu. This starts the updated backend. If you see **Unknown settings: mirror_documents** on an older installation, upgrade directly to 0.1.3 or later. A separately launched source checkout uses its own process. Stop that copy before using the installed app.
 
 ## Launch Elementley
 
@@ -175,6 +181,8 @@ python -m venv .venv
 ```
 
 With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
+
+On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.2 backend, settings persistence, and removal. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
 
 Run `tests\verify_on_demand_browser.py` to test the per-PC download setting, cloud-only browsing, and offline reopening with disposable libraries and simulated Nextcloud storage.
 

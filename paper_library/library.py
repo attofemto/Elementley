@@ -1803,7 +1803,7 @@ class Library:
             if digest not in pending:
                 self.store.set_settings({"pending_object_repairs": sorted(pending | {digest})})
 
-    def reconcile(self, *, defer_indexes=False):
+    def reconcile(self, *, defer_indexes=False, stop=None):
         deferred = {}
         with self._reconcile_lock:
             with self.lock:
@@ -1814,6 +1814,9 @@ class Library:
             rebuilt, reindexed = set(), set()
             ocr = profile = None
             for attachment in attachment_ids:
+                if stop is not None and stop.is_set():
+                    # Incomplete repairs remain queued for the next launch.
+                    return []
                 with self.lock:
                     row = self.store.entity("attachment", attachment)
                     digest = row.get("base") if row else None
@@ -1870,12 +1873,14 @@ class Library:
                 for digest in complete:
                     self._object_repair_generations.pop(digest, None)
 
-    def watch(self):
+    def watch(self, *, stop=None):
         with self.lock:
             settings = self.settings()
             inbox = Path(settings["inbox"])
             jobs = self.store.records("jobs")
             for source in sorted(inbox.glob("*")):
+                if stop is not None and stop.is_set():
+                    break
                 if source.suffix.lower() != ".pdf" or not source.is_file() or source.is_symlink() or source.resolve().parent != inbox.resolve():
                     continue
                 stat = source.stat()

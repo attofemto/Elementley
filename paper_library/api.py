@@ -279,7 +279,7 @@ def create_app(root=None, *, run_worker=True):
     def reconcile_in_background():
         # Keep job publication ordered without holding the library lock during the whole pass.
         with index_reconciliation:
-            jobs = library.reconcile(defer_indexes=True)
+            jobs = library.reconcile(defer_indexes=True, stop=stopped)
             with indexes_ready:
                 pending_indexes.clear()
                 pending_indexes.extend(jobs)
@@ -313,7 +313,7 @@ def create_app(root=None, *, run_worker=True):
                        if job.get("commit") and job.get("state") == "imported" and not store.published(job["commit"])]
             result = synchronize(store, settings["webdav_url"], settings["webdav_username"], password,
                                  verify_commits=pending, file_hash=library.managed_digest,
-                                 before_repair=library.queue_object_repair)
+                                 before_repair=library.queue_object_repair, stop=stopped)
             store.mark_published(result["published"])
             if result["downloaded"] or result.get("fetched") or result["repaired"] or library.pending_object_repairs():
                 if defer_indexes:
@@ -341,11 +341,13 @@ def create_app(root=None, *, run_worker=True):
                 if time.monotonic() >= next_reconcile:
                     reconcile_in_background()
                     next_reconcile = time.monotonic() + 60
-                library.watch()
+                if stopped.is_set():
+                    break
+                library.watch(stop=stopped)
                 library.warnings.pop("worker", None)
             except Exception as error:
                 library.warnings["worker"] = str(error)
-            if time.monotonic() >= next_sync and library.settings()["webdav_url"]:
+            if not stopped.is_set() and time.monotonic() >= next_sync and library.settings()["webdav_url"]:
                 try:
                     sync(defer_indexes=True)
                 except Exception:
@@ -367,10 +369,13 @@ def create_app(root=None, *, run_worker=True):
             stopped.set()
             with indexes_ready:
                 indexes_ready.notify_all()
+            # Finish the current file or transaction before the MSI replaces the runtime.
+            # The installer has its own deadline and refuses to replace a busy backend.
             for thread in threads:
-                thread.join(timeout=2)
+                thread.join()
 
-    app = FastAPI(title="Elementley", version="0.1.2", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.3", lifespan=lifespan)
+    app.state.stop_workers = stopped
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

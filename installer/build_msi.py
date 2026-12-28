@@ -21,7 +21,7 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def build_launcher(destination):
+def build_winexe(source, destination):
     framework = Path(os.environ["WINDIR"]) / "Microsoft.NET"
     compiler = next((path for name in ("Framework64", "Framework")
                      if (path := framework / name / "v4.0.30319/csc.exe").is_file()), None)
@@ -32,14 +32,14 @@ def build_launcher(destination):
         compiler, "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/debug-",
         "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll",
         "/reference:System.Management.dll", f"/win32icon:{icon}", f"/out:{destination}",
-        PROJECT / "launcher/Program.cs",
+        source,
     ], check=True)
 
 
 def stage_app(destination):
     code = PROJECT / "paper_library"
     static = code / "static"
-    build_launcher(destination / "Elementley.exe")
+    build_winexe(PROJECT / "launcher/Program.cs", destination / "Elementley.exe")
     launcher = destination / "launcher"
     launcher.mkdir()
     shutil.copy2(PROJECT / "launcher" / "start_backend.py", launcher)
@@ -63,6 +63,9 @@ def build(output_directory, version):
     artifact = output_directory / f"Elementley-{version}-win-x64.msi"
     with TemporaryDirectory(prefix="elementley-msi-") as directory:
         stage = Path(directory)
+        # Keep the maintenance helper in the MSI binary table, outside the installed files.
+        stop_backend = stage / "StopBackend.exe"
+        build_winexe(TOOLS / "StopBackend.cs", stop_backend)
         payload = stage / "payload"
         payload.mkdir()
         stage_app(payload)
@@ -72,7 +75,8 @@ def build(output_directory, version):
         )
         staged_msi = stage / artifact.name
         subprocess.run(
-            [sys.executable, "-B", str(TOOLS / "elementley_msi.py"), str(payload), version, str(staged_msi)],
+            [sys.executable, "-B", str(TOOLS / "elementley_msi.py"), str(payload), version, str(staged_msi),
+             "--stop-backend", str(stop_backend)],
             cwd=PROJECT, check=True,
         )
         checksum = sha256(staged_msi)

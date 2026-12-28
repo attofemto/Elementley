@@ -1,5 +1,8 @@
-"""Check MSI folder selection without installing anything or downloading WiX."""
+"""Check MSI folder selection and backend shutdown without installing anything or downloading WiX."""
 
+import ctypes
+import sys
+from pathlib import PureWindowsPath
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -18,7 +21,9 @@ def package(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     source = tmp_path / "Elementley.wxs"
-    write_package(source, payload, "1.2.3")
+    helper = tmp_path / "StopBackend.exe"
+    helper.touch()
+    write_package(source, payload, "1.2.3", helper)
     return ET.parse(source).find("Package", NS)
 
 
@@ -71,3 +76,56 @@ def test_saved_folder_is_an_upgrade_default_and_never_overrides_an_explicit_path
     assert search.get("Type") == "raw"
     for key in ("Root", "Key", "Name"):
         assert search.get(key) == saved.get(key)
+
+
+def test_shutdown_uses_embedded_helper_and_blocks_validation_on_failure(package, tmp_path):
+    helper = package.find("Binary[@Id='StopBackendExe']", NS)
+    assert helper is not None
+    assert helper.get("SourceFile") == str(tmp_path / "StopBackend.exe")
+    assert all(item.get("Source") != helper.get("SourceFile") for item in package.findall(".//File", NS))
+    action = package.find("CustomAction[@Id='StopElementleyBackend']", NS)
+    assert action is not None
+    assert action.get("BinaryRef") == helper.get("Id")
+    assert action.get("Execute") == "immediate"
+    assert action.get("Impersonate") == "yes"
+    assert action.get("Return") == "check"
+    steps = package.findall(".//Custom[@Action='StopElementleyBackend']", NS)
+    assert steps == package.findall("InstallExecuteSequence/Custom[@Action='StopElementleyBackend']", NS)
+    assert len(steps) == 1
+    assert steps[0].get("Before") == "InstallValidate"
+    assert not steps[0].get("Condition")  # Must also cover repair and removal.
+    assert package.find("UI/ProgressText[@Action='StopElementleyBackend']", NS) is not None
+
+
+def test_shutdown_receives_both_folders_and_ui_level_even_for_legacy_upgrades(package):
+    assert package.find("Property[@Id='PREVIOUSINSTALLFOLDER'][@Secure='yes']", NS) is not None
+    fallback = package.find("SetProperty[@Id='PREVIOUSINSTALLFOLDER']", NS)
+    assert fallback is not None
+    assert fallback.get("Condition") == "NOT PREVIOUSINSTALLFOLDER"
+    assert fallback.get("Value") == r"[LocalAppDataFolder]Programs\Elementley"
+    assert fallback.get("Sequence") == "execute"
+    assert fallback.get("Before") == "StopElementleyBackend"
+    action = package.find("CustomAction[@Id='StopElementleyBackend']", NS)
+    assert action.get("ExeCommand") == r'"[PREVIOUSINSTALLFOLDER]\." "[INSTALLFOLDER]\." [UILevel]'
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses Windows command-line parsing")
+@pytest.mark.parametrize("old", ["C:\\Users\\Test User\\Programs\\Elementley\\", r"D:\Previous App"])
+def test_shutdown_command_preserves_spaced_paths_and_trailing_backslashes(package, old):
+    target = "C:\\Install Folder\\Elementley\\"
+    command = package.find("CustomAction[@Id='StopElementleyBackend']", NS).get("ExeCommand")
+    args = (command.replace("[PREVIOUSINSTALLFOLDER]", old)
+            .replace("[INSTALLFOLDER]", target).replace("[UILevel]", "2"))
+    parse = ctypes.WinDLL("shell32").CommandLineToArgvW
+    parse.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+    parse.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    count = ctypes.c_int()
+    parsed = parse("StopBackend.exe " + args, ctypes.byref(count))
+    assert parsed
+    try:
+        assert count.value == 4
+        assert PureWindowsPath(parsed[1]) == PureWindowsPath(old)
+        assert PureWindowsPath(parsed[2]) == PureWindowsPath(target)
+        assert parsed[3] == "2"
+    finally:
+        ctypes.WinDLL("kernel32").LocalFree(parsed)

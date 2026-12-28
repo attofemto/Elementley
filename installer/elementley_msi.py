@@ -60,9 +60,8 @@ def add_payload(destination, source, root):
     return components
 
 
-def add_folder_picker(installer, directory):
+def add_folder_picker(installer, directory, ui):
     ET.SubElement(installer, "ui:WixUI", Id="WixUI_InstallDir", InstallDirectory="INSTALLFOLDER")
-    ui = ET.SubElement(installer, "UI")
     # Override the standard UI's sample license step in both directions.
     ET.SubElement(ui, "Publish", Dialog="WelcomeDlg", Control="Next", Event="NewDialog",
                   Value="InstallDirDlg", Condition="NOT Installed", Order="100")
@@ -72,7 +71,7 @@ def add_folder_picker(installer, directory):
     # Read the previous choice before a major upgrade removes the old product.
     # A command-line path or one already selected in the UI takes precedence.
     ET.SubElement(installer, "Property", Id="INSTALLFOLDER", Secure="yes")
-    previous = ET.SubElement(installer, "Property", Id="PREVIOUSINSTALLFOLDER")
+    previous = ET.SubElement(installer, "Property", Id="PREVIOUSINSTALLFOLDER", Secure="yes")
     ET.SubElement(previous, "RegistrySearch", Id="FindInstallFolder", Root="HKCU",
                   Key=INSTALLER_KEY, Name="InstallFolder", Type="raw", Bitness="always64")
     ET.SubElement(installer, "SetProperty", Id="INSTALLFOLDER", Value="[PREVIOUSINSTALLFOLDER]",
@@ -86,7 +85,27 @@ def add_folder_picker(installer, directory):
     return location.attrib["Id"]
 
 
-def write_package(source, payload, version):
+def add_backend_shutdown(installer, ui, stop_backend):
+    # Version 0.1.0 used a fixed location and did not store it in HKCU. Do not
+    # apply that fallback to INSTALLFOLDER, which may be a new user selection.
+    action = "StopElementleyBackend"
+    ET.SubElement(installer, "SetProperty", Id="PREVIOUSINSTALLFOLDER",
+                  Value=r"[LocalAppDataFolder]Programs\Elementley", Sequence="execute",
+                  Before=action, Condition="NOT PREVIOUSINSTALLFOLDER")
+    ET.SubElement(installer, "Binary", Id="StopBackendExe", SourceFile=str(stop_backend))
+    # Directory properties can end in a backslash. A final dot keeps that
+    # backslash from escaping the closing quote in the Windows command line.
+    ET.SubElement(installer, "CustomAction", Id=action, BinaryRef="StopBackendExe",
+                  ExeCommand=r'"[PREVIOUSINSTALLFOLDER]\." "[INSTALLFOLDER]\." [UILevel]',
+                  Execute="immediate", Return="check", Impersonate="yes")
+    # InstallValidate checks files in use. Run once in the execute sequence
+    # for interactive and quiet installs, upgrades, repairs and removals.
+    execute = ET.SubElement(installer, "InstallExecuteSequence")
+    ET.SubElement(execute, "Custom", Action=action, Before="InstallValidate")
+    ET.SubElement(ui, "ProgressText", Action=action, Message="Waiting for Elementley to close safely")
+
+
+def write_package(source, payload, version, stop_backend):
     wix = ET.Element("Wix", xmlns=WIX_NAMESPACE, **{"xmlns:ui": WIX_NAMESPACE + "/ui"})
     installer = ET.SubElement(
         wix, "Package", Name="Elementley", Manufacturer="Elementley", Language="1033",
@@ -101,7 +120,9 @@ def write_package(source, payload, version):
     programs = ET.SubElement(local, "Directory", Id="LocalPrograms", Name="Programs")
     directory = ET.SubElement(programs, "Directory", Id="INSTALLFOLDER", Name="Elementley")
     components = add_payload(directory, payload, payload)
-    components.append(add_folder_picker(installer, directory))
+    ui = ET.SubElement(installer, "UI")
+    components.append(add_folder_picker(installer, directory, ui))
+    add_backend_shutdown(installer, ui, stop_backend)
 
     menu = ET.SubElement(installer, "StandardDirectory", Id="ProgramMenuFolder")
     menu_folder = ET.SubElement(menu, "Directory", Id="ElementleyMenuFolder", Name="Elementley")
@@ -127,7 +148,7 @@ def unpack_wix_package(destination, name, expected):
         archive.extractall(destination)
 
 
-def build(payload, version, output):
+def build(payload, version, output, stop_backend):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Use a three-part MSI version such as 0.1.0.")
     major, minor, build_number = (int(value) for value in version.split("."))
@@ -135,6 +156,9 @@ def build(payload, version, output):
         raise ValueError("The MSI version exceeds the allowed major, minor, or build number.")
     version = f"{major}.{minor}.{build_number}"
     payload = payload.resolve(strict=True)
+    stop_backend = stop_backend.resolve(strict=True)
+    if not stop_backend.is_file() or stop_backend.is_relative_to(payload):
+        raise ValueError("Provide the shutdown helper executable outside the installed payload.")
     for name in ("Elementley.exe", "launcher/start_backend.py", "paper_library/static/vendor/pdf.mjs"):
         if not (payload / name).is_file():
             raise ValueError(f"Payload is missing {name}.")
@@ -152,7 +176,7 @@ def build(payload, version, output):
         if staging.parent != output.parent:
             raise ValueError("MSI build directory is outside the output folder.")
         source = staging / "Elementley.wxs"
-        write_package(source, payload, version)
+        write_package(source, payload, version, stop_backend)
         unpack_wix_package(staging / "wix", "wix", WIX_SHA256)
         unpack_wix_package(staging / "ui", "wixtoolset.ui.wixext", WIX_UI_SHA256)
         wix = staging / "wix" / "tools" / "net6.0" / "any" / "wix.dll"
@@ -169,8 +193,9 @@ def main():
     parser.add_argument("payload", type=Path)
     parser.add_argument("version")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--stop-backend", type=Path, required=True)
     args = parser.parse_args()
-    build(args.payload, args.version, args.output)
+    build(args.payload, args.version, args.output, args.stop_backend)
 
 
 if __name__ == "__main__":
