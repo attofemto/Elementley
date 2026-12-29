@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
 import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=38f98fa24b31";
-import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=575e315c6de3";
+import { renderActivity, renderConflicts, renderSettings, renderSyncButton } from "./workspace.js?v=0993c39cf676";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";
@@ -35,6 +35,9 @@ const recentOrders = new Map([
 const paperStatePending = new Set();
 let searchTimer;
 let statusRequest;
+let lastStatusPoll = Date.now();
+let loadedStatus;
+let lastLibraryLoad;
 let sortedPapers;
 let lastFacetRender;
 const facetOptions = new WeakMap();
@@ -109,6 +112,14 @@ function readerSyncChanges(status) {
     (status.conflicts || []).filter((item) => item.entity === "attachment" || item.entity === "annotation")]);
 }
 
+function updateEmptyLibrary() {
+  const hint = byId("empty-library-hint");
+  if (!hint) return;
+  hint.textContent = state.status.sync_state === "syncing"
+    ? "Syncing with Nextcloud. Papers will appear here as changes are applied."
+    : "Import PDFs here or drop them into your watched inbox.";
+}
+
 function updateStatus(status, articles = []) {
   const priorConflicts = new Map(trashConflicts(state.status).map((item) => [item.key, JSON.stringify(item.variants)]));
   const priorReaderSync = readerSyncChanges(state.status);
@@ -127,15 +138,8 @@ function updateStatus(status, articles = []) {
   const readerChanged = priorReaderSync !== readerSyncChanges(state.status);
   refreshReaderArticles(articles, state.status.duplicate_citation_keys, state.status.trash_readonly_ids, changedConflicts, readerChanged);
   refreshReaderAfterSync(readerChanged);
-  const sync = state.status.sync_state || "idle";
-  const label = {
-    syncing: "Syncing…", offline: "Offline", error: "Sync issue", pending: "Sync pending",
-    waiting_for_dependencies: "Sync pending", ok: "Synced", complete: "Synced", synced: "Synced",
-  }[sync] || "Sync";
-  const button = byId("sync-button");
-  button.dataset.state = sync;
-  button.title = state.status.error || state.status.last_sync || "Synchronize with Nextcloud";
-  byId("sync-label").textContent = label;
+  renderSyncButton(state.status, byId("sync-button"));
+  updateEmptyLibrary();
   byId("conflict-count").textContent = state.status.conflicts?.length || "";
   if (state.status.review_count !== undefined) byId("review-count").textContent = state.status.review_count || "";
   if (state.view === "activity") renderActivity(state.status, byId("aux-view"), refreshStatus, openImportedPdf);
@@ -145,24 +149,31 @@ async function checkStatus() {
   const collectionChanges = (status) => JSON.stringify([status.collection_removals,
     (status.conflicts || []).filter((item) => item.entity === "collection" && item.field === "removed")]);
   const status = await api("/status");
-  const previous = state.status;
+  // Compare with the last rows we actually displayed. A status poll can skip a
+  // refresh during a burst of changes or while a user request is still in flight.
+  const previous = loadedStatus || state.status;
   const libraryChanged = previous.library_revision !== status.library_revision ||
     (status.library_revision === undefined && previous.last_sync !== status.last_sync);
   const searchChanged = state.appliedSearch && previous.search_revision !== status.search_revision;
   updateStatus(status);
-  if (collectionChanges(previous) !== collectionChanges(status) ||
-      (libraryViews.has(state.view) && (libraryChanged || searchChanged))) {
-    await loadLibrary();
+  const due = status.sync_state !== "syncing" || !lastLibraryLoad || Date.now() - lastLibraryLoad >= 6000;
+  if (due && !state.libraryRequest && !searchTimer && !draggedPaperIds.length &&
+      (collectionChanges(previous) !== collectionChanges(status) ||
+       (libraryViews.has(state.view) && (libraryChanged || searchChanged)))) {
+    await loadLibrary({ background: true });
   }
   return status;
 }
 
 function refreshStatus() {
-  if (!statusRequest) statusRequest = checkStatus().finally(() => { statusRequest = null; });
+  if (!statusRequest) {
+    lastStatusPoll = Date.now();
+    statusRequest = checkStatus().finally(() => { statusRequest = null; });
+  }
   return statusRequest;
 }
 
-async function loadLibrary({ updateFacets = false } = {}) {
+async function loadLibrary({ updateFacets = false, background = false } = {}) {
   state.libraryRequest?.abort();
   const request = new AbortController();
   state.libraryRequest = request;
@@ -186,6 +197,8 @@ async function loadLibrary({ updateFacets = false } = {}) {
     state.articles = data.articles || [];
     state.collections = data.collections || [];
     state.removedCollections = data.removed_collections || [];
+    loadedStatus = data.status;
+    lastLibraryLoad = Date.now();
     updateStatus(data.status, state.articles);
     if (state.view === "collection" && !currentCollection()) {
       const byId = new Map(previousCollections.map((item) => [item.id, item]));
@@ -223,7 +236,9 @@ async function loadLibrary({ updateFacets = false } = {}) {
     if (activeReaderArticle()) libraryPaintPending = true;
     else paintLibrary();
   } catch (error) {
-    if (error.name === "AbortError") return;
+    // Keep the readable list and editor on a transient background failure.
+    // The loaded revision stays behind, so the next poll retries the refresh.
+    if (error.name === "AbortError" || background) return;
     if (state.libraryRequest === request) {
       libraryPaintPending = false;
       paperRows.clear();
@@ -234,6 +249,8 @@ async function loadLibrary({ updateFacets = false } = {}) {
       state.selectionAnchor = null;
       renderDetail();
     }
+  } finally {
+    if (state.libraryRequest === request) state.libraryRequest = null;
   }
 }
 
@@ -455,7 +472,7 @@ function renderLibrary() {
     for (const row of list.querySelectorAll("[data-article]")) paperRows.set(row.dataset.article, row);
   } else {
     let title = "No papers yet";
-    let text = "Import PDFs here or drop them into your watched inbox.";
+    let text = "";
     let action = '<button class="button dark" type="button" data-pick-files>Import PDFs</button>';
     if (byId("search").value.trim() || Object.values(state.filters).some(Boolean)) {
       title = "No papers match";
@@ -476,8 +493,9 @@ function renderLibrary() {
       title = "This collection is empty";
       text = "Import PDFs into this collection, or add a paper from All papers.";
     }
-    list.innerHTML = `<div class="empty-library"><h2>${title}</h2><p class="muted">${text}</p>${action}</div>`;
-    list.querySelector("[data-pick-files]")?.addEventListener("click", pickFiles);
+    list.innerHTML = `<div class="empty-library"><h2>${title}</h2><p class="muted"${action ? ' id="empty-library-hint"' : ""}>${text}</p>${action}</div>`;
+    updateEmptyLibrary();
+    list.querySelector("[data-pick-files]")?.addEventListener("click", () => pickImport("import-files"));
   }
   renderDetail();
 }
@@ -1868,6 +1886,7 @@ byId("article-list").addEventListener("dblclick", (event) => {
 byId("search-form").addEventListener("submit", (event) => {
   event.preventDefault();
   window.clearTimeout(searchTimer);
+  searchTimer = null;
   for (const [key, value] of new FormData(event.target)) {
     const facet = `facet_${key}`;
     const input = event.target.elements.namedItem(key);
@@ -1879,7 +1898,7 @@ byId("search-form").addEventListener("submit", (event) => {
 });
 byId("search").addEventListener("input", () => {
   window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(loadLibrary, 250);
+  searchTimer = window.setTimeout(() => { searchTimer = null; loadLibrary(); }, 250);
 });
 byId("filters-button").addEventListener("click", (event) => {
   const panel = byId("filters");
@@ -1966,17 +1985,20 @@ byId("new-collection").addEventListener("click", () => collectionForm());
 byId("dialog-close").addEventListener("click", closeDialog);
 byId("sync-button").addEventListener("click", async () => {
   const button = byId("sync-button");
-  if (button.disabled) return;
-  button.disabled = true;
-  updateStatus({ ...state.status, sync_state: "syncing" });
+  if (state.status.sync_state === "syncing" || button.hasAttribute("aria-busy")) {
+    location.hash = "#activity";
+    return;
+  }
+  button.setAttribute("aria-busy", "true");
+  updateStatus({ ...state.status, sync_state: "syncing", sync_progress: null, error: null });
   try {
     await api("/sync", { method: "POST", body: {} });
+    await statusRequest?.catch(() => {});
     const status = await refreshStatus();
     if (status.error) throw new Error(status.error);
-    if (libraryViews.has(state.view)) await loadLibrary();
     toast(status.sync_state === "syncing" ? "Synchronization started." : "Synchronization checked.");
   } catch (error) { updateStatus({ ...state.status, sync_state: "error", error: error.message }); report(error); }
-  finally { button.disabled = false; }
+  finally { button.removeAttribute("aria-busy"); }
 });
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.repeat || event.target.isContentEditable ||
@@ -2016,4 +2038,7 @@ connectReaderDefaults(async () => {
   return state.settings;
 });
 openView().catch(report);
-window.setInterval(() => refreshStatus().catch(() => {}), 8000);
+window.setInterval(() => {
+  const live = !document.hidden && state.status.sync_state === "syncing";
+  if (live || Date.now() - lastStatusPoll >= 7900) refreshStatus().catch(() => {});
+}, 2000);

@@ -20,7 +20,7 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("Elementley")]
 [assembly: AssemblyProduct("Elementley")]
 [assembly: AssemblyDescription("Launch or activate the local Elementley library")]
-[assembly: AssemblyVersion("0.1.4.0")]
+[assembly: AssemblyVersion("0.1.5.0")]
 
 internal static class Program
 {

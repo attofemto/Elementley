@@ -51,7 +51,7 @@ Removing a download affects only this phone. **Sign in again** updates credentia
 
 ## Install on Windows
 
-1. Download [Elementley 0.1.4 for Windows x64](dist/Elementley-0.1.4-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.4-win-x64.msi.sha256)
+1. Download [Elementley 0.1.5 for Windows x64](dist/Elementley-0.1.5-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.5-win-x64.msi.sha256)
 2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
 3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
@@ -62,7 +62,7 @@ The 28 MB download installs about 103 MB of app files. The MSI includes Python, 
 For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
 ```bat
-msiexec.exe /i ".\Elementley-0.1.4-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
+msiexec.exe /i ".\Elementley-0.1.5-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
 
 ### Upgrade or uninstall on Windows
@@ -170,6 +170,18 @@ Open **Settings** to see **Running backend**. This version comes from the proces
 
 For a private server, run **Test connection** on the affected PC. A DNS error means the PC could not resolve the server name. If the server uses Tailscale, check that the PC is connected to the right network and using its DNS settings. If the test succeeds and sync fails, check **Activity** for the failing step and confirm that the folder allows editing. When reporting an issue, share the version and the error text. Keep the link and password private.
 
+### Follow a large library sync
+
+The toolbar shows how many changes have been applied out of the number missing when this sync started. Select the indicator while syncing to open **Activity**. It shows the remote total, how many changes this PC needed, how many it downloaded and applied, file checks, uploads, and time spent in each phase. A single import can contain many papers, and each paper can have several changes.
+
+![Elementley Activity during a test library sync, showing 299 of 1,025 changes applied](docs/screenshots/sync-activity.png)
+
+You can browse papers as they arrive. If progress pauses, Activity reports how long it has been since the last update. A slow response after 15 seconds or a possible stall after 60 seconds can also mean a large transfer is still running. Check the phase and the connection before retrying.
+
+Elementley reads up to four change records concurrently and checks each record against its SHA-256 identity. It applies changes after their parents, saving each accepted change and its cloud-only file references in one local transaction. After an interruption, reopen the app and leave it connected. It scans the folder again and requests only missing records. The remaining count can therefore be smaller after a restart.
+
+The running backend exposes these counters and timings in `sync_progress` at `/api/v1/status`. The Windows launcher writes numeric progress and phase summaries to `%LOCALAPPDATA%\Elementley\launcher-service.log` during a transfer. The launcher starts a fresh log at startup.
+
 ### Choose what to download on each Windows PC
 
 Both modes upload new PDFs and supplementary files and sync metadata, collections, and annotations. You can search the whole catalog and export collection bibliographies in either mode.
@@ -180,6 +192,14 @@ Both modes upload new PDFs and supplementary files and sync metadata, collection
 Turning the option off keeps existing copies. Turn it back on and sync to download the remaining files. The choice stays on this PC.
 
 ## Verify the app
+
+To test large library sync with an installed Windows build, run the following command from the matching repository checkout in PowerShell. Adjust the installation path if needed. The test starts an isolated backend with a temporary library and a local WebDAV fixture, interrupts a transfer, resumes it, and opens a PDF twice to check that only one copy downloads.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Elementley\runtime\python.exe" -I -B tests\verify_installed_sync.py
+```
+
+The Edge test `tests\verify_sync_progress_browser.py` covers the toolbar, live Activity updates, slow responses and keeping unsaved edits while papers arrive.
 
 The automated tests use temporary libraries and simulated HTTP services. To run them from source, prepare a separate development environment and verified browser assets.
 

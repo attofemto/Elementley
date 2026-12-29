@@ -12,8 +12,9 @@ import socket
 import ssl
 import tempfile
 import uuid
-from collections import defaultdict
-from contextlib import contextmanager
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
@@ -21,6 +22,7 @@ from xml.etree import ElementTree
 import httpx
 
 from .store import MAX_SYNC_RECORD_BYTES, canonical, commit_id
+from .sync_progress import SyncProgress
 
 
 _DAV = "{DAV:}"
@@ -384,7 +386,7 @@ def _library_id(raw):
 
 
 def _initialize(dav, store, local):
-    root = dav.properties("", 0)
+    root = dav.properties("", 1)
     if root is None:
         dav.folder("")
     elif not root[""]:
@@ -401,7 +403,8 @@ def _initialize(dav, store, local):
             raise SyncError("This PC and the Nextcloud folder contain different libraries.")
         store.set_library_id(remote)
     for folder in ("staging", "commits", "objects"):
-        dav.folder(folder)
+        if not root or not root.get(folder):
+            dav.folder(folder)
     return remote
 
 
@@ -409,7 +412,7 @@ def _commit_path(commit):
     return f'commits/{commit["actor"]}/{commit["seq"]:020d}-{commit["id"]}.json'
 
 
-def _scan(dav):
+def _scan(dav, progress):
     result = {}
     seen = set()
     for actor, is_folder in sorted(dav.files("commits").items()):
@@ -427,6 +430,7 @@ def _scan(dav):
                 raise SyncError("Nextcloud contains divergent changes with the same device sequence.")
             seen.add(key)
             result[digest] = (actor, sequence, f"commits/{actor}/{name}")
+        progress.update(remote=len(result))
     return result
 
 
@@ -452,27 +456,64 @@ def _read_commit(dav, entry, digest, library):
     return change
 
 
-def _ready(pending, known):
-    """Yield changes only after their parents have been applied or published."""
-    required = {}
+# Only HTTP reads and canonical/hash verification run in parallel. Consume the
+# bounded window in submission order so a slow request cannot build a backlog
+# or reorder a device's changes. Only the sync thread touches SQLite.
+_DOWNLOAD_WORKERS = 4
+
+
+def _prefetch(dav, missing, library, checkpoint, progress):
+    # Interleave devices by sequence so a device waiting for a parent from
+    # another device does not keep the entire catalog waiting behind it.
+    keys = iter(sorted(missing, key=lambda key: missing[key][1]))
+    with ThreadPoolExecutor(max_workers=_DOWNLOAD_WORKERS, thread_name_prefix="elementley-dav") as pool:
+        window = deque()
+
+        def schedule():
+            key = next(keys, None)
+            if key is not None:
+                checkpoint()
+                window.append(pool.submit(_read_commit, dav, missing[key], key, library))
+
+        try:
+            for _ in range(min(_DOWNLOAD_WORKERS, len(missing))):
+                schedule()
+            verified = 0
+            while window:
+                checkpoint()
+                change = window.popleft().result()
+                verified += 1
+                progress.update(downloaded=verified)
+                schedule()
+                yield change
+        finally:
+            for task in window:
+                task.cancel()
+
+
+def _ready(incoming, known):
+    """Stream ready records, waking dependents only after their parents have been applied."""
     waiters = defaultdict(list)
+    required = {}
     ready = []
-    for key, change in pending.items():
+    for change in incoming:
         missing = set(change["parents"]) - known
-        required[key] = len(missing)
-        for parent in missing:
-            waiters[parent].append(key)
-        if not missing:
-            heapq.heappush(ready, (change["seq"], change["actor"], key))
-    while ready:
-        _, _, key = heapq.heappop(ready)
-        yield pending[key]
-        del pending[key]
-        for dependent in waiters[key]:
-            required[dependent] -= 1
-            if required[dependent] == 0:
-                change = pending[dependent]
-                heapq.heappush(ready, (change["seq"], change["actor"], dependent))
+        if missing:
+            required[change["id"]] = len(missing)
+            for parent in missing:
+                waiters[parent].append(change)
+            continue
+        ready.append((change["seq"], change["actor"], change["id"], change))
+        while ready:
+            _, _, key, current = heapq.heappop(ready)
+            yield current
+            known.add(key)
+            for dependent in waiters.pop(key, ()):
+                child = dependent["id"]
+                required[child] -= 1
+                if not required[child]:
+                    del required[child]
+                    heapq.heappush(ready, (dependent["seq"], dependent["actor"], child, dependent))
 
 
 def _listed_object(entries, digest):
@@ -483,7 +524,7 @@ def _listed_object(entries, digest):
     return is_folder is not None
 
 
-def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
+def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progress):
     def checkpoint():
         # Leave completed commits intact. No interruption inside a file publication.
         if stop is not None and stop.is_set():
@@ -503,7 +544,10 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
     pending = store.deferred_objects() if hasattr(store, "deferred_objects") else set()
     local = {commit["id"]: commit for commit in store.commits()}
     library = _initialize(dav, store, local)
-    remote = _scan(dav)
+    progress.update("scanning")
+    remote = _scan(dav, progress)
+    missing = {key: entry for key, entry in remote.items() if key not in local}
+    progress.update(remote=len(remote), missing=len(missing))
     remote_sequences = {(entry[0], entry[1]): key for key, entry in remote.items()}
     for digest, change in local.items():
         if remote_sequences.get((change["actor"], change["seq"]), digest) != digest:
@@ -514,10 +558,11 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
     checked_downloads = pending | {
         digest for key in local.keys() & remote.keys() for digest in store.object_refs(local[key])
     }
+    progress.update("checking_files", files=len(checked_downloads))
     remote_objects = dav.files("objects") if checked_downloads else None
     deferred = set()
     repaired = 0
-    for digest in sorted(checked_downloads):
+    for index, digest in enumerate(sorted(checked_downloads), 1):
         checkpoint()
         listed = _listed_object(remote_objects, digest)
         path = store.blob(digest)
@@ -535,24 +580,24 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
             repaired += dav.download_pdf(digest, path, file_hash=file_hash, before_replace=before_repair)
         if digest in pending and digest not in deferred:
             store.complete_downloads([digest], backfill=True)
+        progress.update(checked=index)
 
-    downloads = {}
-    for key, entry in remote.items():
-        if key not in local:
-            checkpoint()
-            downloads[key] = _read_commit(dav, entry, key, library)
     uploads = {key: change for key, change in local.items() if key not in remote}
     unpublished_objects = {
         digest for change in uploads.values() for digest in store.object_refs(change)
-    } if downloads else set()
+    } if missing else set()
     downloaded = 0
-    for change in _ready(downloads, set(local)):
+
+    def ingest(change):
+        nonlocal remote_objects, repaired
         checkpoint()
+        progress.update("ingesting")
         for digest in store.object_refs(change) - checked_downloads:
             checkpoint()
             _object_path(digest)
             path = store.blob(digest)
             checked_downloads.add(digest)
+            progress.update("checking_files", files=len(checked_downloads))
             if not mirror_enabled():
                 if remote_objects is None:
                     remote_objects = dav.files("objects")
@@ -560,21 +605,31 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
                     raise SyncError("A referenced Nextcloud attachment is missing.")
                 if not path.is_file() and digest not in unpublished_objects:
                     deferred.add(digest)
+                    progress.update(checked=len(checked_downloads))
                     continue
             previously_known = digest in unpublished_objects
             restored = dav.download_pdf(digest, path, file_hash=file_hash,
                                         before_replace=before_repair if previously_known else None)
             repaired += int(restored and previously_known)
+            progress.update(checked=len(checked_downloads))
+        progress.update("ingesting")
         if deferred:
-            downloaded += bool(store.ingest(change, remote_objects=deferred))
-        else:
-            downloaded += bool(store.ingest(change))
+            return store.ingest(change, remote_objects=deferred)
+        return store.ingest(change)
 
+    if missing:
+        progress.update("downloading")
+        with closing(_prefetch(dav, missing, library, checkpoint, progress)) as stream:
+            for change in _ready(stream, set(local)):
+                downloaded += bool(ingest(change))
+                progress.update("downloading", ingested=downloaded)
+
+    progress.update("uploading")
     uploaded = 0
     published = set()
     checked_uploads = pending - deferred
     actors = set()
-    for change in _ready(uploads, set(remote)):
+    for change in _ready(uploads.values(), set(remote)):
         checkpoint()
         for digest in store.object_refs(change) - checked_uploads - deferred:
             checkpoint()
@@ -590,8 +645,10 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
         if not dav.publish_json(path, data) and dav.bytes(path) != data:
             raise SyncError("A Nextcloud change record has changed since publication.")
         uploaded += 1
+        progress.update(uploaded=uploaded)
         published.add(change["id"])
 
+    progress.update("verifying")
     for key in verify_commits:
         checkpoint()
         if key not in local or key not in remote or key in published:
@@ -605,13 +662,14 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
             checked_uploads.add(digest)
         published.add(key)
 
+    waiting = len(missing) - downloaded + len(uploads) - uploaded
     return {
-        "status": "waiting_for_dependencies" if downloads or uploads else "ok",
+        "status": "waiting_for_dependencies" if waiting else "ok",
         "downloaded": downloaded,
         "uploaded": uploaded,
         "repaired": repaired,
         "fetched": store.take_completed_backfill() if hasattr(store, "take_completed_backfill") else 0,
-        "waiting": len(downloads) + len(uploads),
+        "waiting": waiting,
         "published": sorted(published),
     }
 
@@ -647,10 +705,11 @@ def _connection(url, username, password, transport):
 
 
 def synchronize(store, url, username, password, *, verify_commits=(), transport=None,
-                file_hash=_file_hash, before_repair=None, stop=None):
+                file_hash=_file_hash, before_repair=None, stop=None, progress=None):
     """Exchange durable changes once and preserve all local work on failure."""
+    progress = progress or SyncProgress()
     with _connection(url, username, password, transport) as dav:
-        return _exchange(dav, store, verify_commits, file_hash, before_repair, stop)
+        return _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progress)
 
 
 def probe_webdav(url, username, password, *, transport=None):

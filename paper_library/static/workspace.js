@@ -40,7 +40,98 @@ function removalChoice(item, value) {
   return value ? "Move to Trash" : "Keep in Library";
 }
 
+const phases = {
+  connecting: "Connecting", scanning: "Scanning Nextcloud", checking_files: "Checking files",
+  downloading: "Downloading changes", ingesting: "Applying changes", uploading: "Uploading changes",
+  verifying: "Verifying uploads", refreshing: "Updating library",
+  complete: "Sync complete", waiting: "Waiting for dependencies", error: "Sync issue", interrupted: "Sync interrupted",
+};
+
+const count = (value) => Number(value || 0).toLocaleString();
+function duration(value) {
+  if (value > 0 && value < 1) return "<1s";
+  const seconds = Math.floor(value || 0);
+  if (seconds < 60) return `${seconds}s`;
+  const hours = Math.floor(seconds / 3600);
+  return `${hours ? hours + "h " : ""}${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
+}
+
+function liveProgress(p) {
+  let title = phases[p.phase] || "Syncing";
+  let label = title;
+  let done = 0, total = 0;
+  const checkingIncoming = p.phase === "checking_files" && (p.downloaded || p.ingested);
+  if (p.phase === "checking_files" && p.files && !checkingIncoming) {
+    done = p.checked;
+    total = p.files;
+    label = `Checking ${count(done)} / ${count(total)}`;
+  } else if (p.phase === "downloading" || p.phase === "ingesting" || checkingIncoming) {
+    // File checks, transfers and applying changes alternate for each incoming record.
+    title = "Receiving changes";
+    done = p.ingested;
+    total = p.missing;
+    label = total ? `Sync ${count(done)} / ${count(total)}` : title;
+  } else if (p.phase === "uploading") {
+    label = `Uploaded ${count(p.uploaded)}`;
+  }
+  const stalled = p.idle_seconds >= 60;
+  const idle = duration(p.idle_seconds);
+  const activity = stalled ? `Possible stall · no progress for ${idle}`
+    : p.idle_seconds >= 15 ? `Slow response · no progress for ${idle}`
+    : p.idle_seconds >= 1 ? `Last progress ${idle} ago` : "Making progress";
+  return { title, label, done, total, activity, stalled, files: p.phase === "checking_files" && !checkingIncoming };
+}
+
+export function renderSyncButton(status, button) {
+  const sync = status.sync_state || "idle";
+  const p = sync === "syncing" && status.sync_progress;
+  const live = p && liveProgress(p);
+  const label = {
+    syncing: "Syncing…", offline: "Offline", error: "Sync issue", pending: "Sync pending",
+    waiting_for_dependencies: "Sync pending", ok: "Synced", complete: "Synced", synced: "Synced",
+  }[sync] || "Sync";
+  button.dataset.state = sync;
+  button.classList.toggle("sync-stalled", Boolean(live?.stalled));
+  button.style.setProperty("--sync-percent", live?.total ? `${100 * live.done / live.total}%` : "0%");
+  button.title = live
+    ? `${live.title} · ${duration(p.elapsed_seconds)} elapsed\n${count(p.downloaded)} changes downloaded · ${count(p.ingested)} applied · ${count(p.uploaded)} uploaded\n${live.activity}\nOpen Activity for details`
+    : status.error || status.last_sync || "Synchronize with Nextcloud";
+  byId("sync-label").textContent = live?.stalled ? `No progress · ${duration(p.idle_seconds)}` : live?.label || label;
+}
+
+function syncDetails(status) {
+  const p = status.sync_progress;
+  if (!p) return `<p>${escape(status.sync_state || "Idle")}</p>`;
+  const live = status.sync_state === "syncing" && liveProgress(p);
+  const timings = Object.entries(phases).filter(([phase]) => (phase !== p.phase || live) && Object.hasOwn(p.timings || {}, phase));
+  const stopped = ["interrupted", "error"].includes(p.phase) && phases[p.ended_during];
+  const metrics = [["Remote changes", p.remote], ["To receive at start", p.missing],
+    ["Downloaded", p.downloaded], ["Applied", p.ingested], ["Uploaded", p.uploaded]];
+  if (p.files) metrics.push(["Files checked", p.checked, p.files]);
+  return `<div class="sync-summary"><strong>${escape(live?.title || phases[p.phase] || status.sync_state)}</strong>
+      <span>${escape(duration(p.elapsed_seconds))} elapsed</span>
+      ${live ? `<span class="${live.stalled ? "warning" : "muted"}">${escape(live.activity)}</span>` : ""}</div>
+    ${stopped ? `<p>Last phase · ${escape(stopped)}</p>` : ""}
+    ${live?.total ? `<progress value="${Number(live.done)}" max="${Number(live.total)}" aria-label="${live.files ? "Files checked" : "Changes applied"}"></progress>` : ""}
+    <dl class="sync-metrics">${metrics.map(([name, value, total]) =>
+      `<div><dt>${name}</dt><dd>${count(value)}${total ? " / " + count(total) : ""}</dd></div>`).join("")}</dl>
+    ${timings.length ? `<h3>Time by phase</h3><dl class="sync-timings">${timings.map(([phase, name]) =>
+      `<div><dt>${name}</dt><dd>${escape(duration(p.timings[phase]))}</dd></div>`).join("")}</dl>` : ""}
+    ${live ? `<p class="muted small">${escape(phases[p.phase] || "Syncing")} · ${escape(duration(p.phase_seconds))} in this phase</p>` : ""}
+    <p class="muted small">Changes include papers, files, annotations and collection edits. A paper can have several changes.</p>`;
+}
+
 export function renderActivity(status, target, refresh, openImportedPdf) {
+  const synced = status.last_sync ? new Date(status.last_sync) : null;
+  const summary = `${syncDetails(status)}
+    ${synced && Number.isFinite(synced.getTime()) ? `<p class="muted small">Last sync ${escape(synced.toLocaleString())}</p>` : ""}
+    ${status.error ? `<p class="error">${escape(status.error)}</p>` : ""}`;
+  const current = target.querySelector(".sync-details");
+  const logs = JSON.stringify([status.imports, status.warnings]);
+  if (current && current.logs === logs) {
+    current.innerHTML = summary;
+    return;
+  }
   const imports = (status.imports || []).map((item) => {
     const duplicate = item.state === "imported" && item.commit === null && item.id && item.attachment;
     return `<li><strong>${escape(item.name || "PDF")}</strong> · ${escape(duplicate ? "Already in library" : item.state || "Queued")}
@@ -48,13 +139,12 @@ export function renderActivity(status, target, refresh, openImportedPdf) {
       ${item.error ? `<p class="error small">${escape(item.error)}</p>` : ""}</li>`;
   });
   const warnings = status.warnings || [];
-  const synced = status.last_sync ? new Date(status.last_sync) : null;
   target.innerHTML = `${heading("Activity", '<button class="button secondary" type="button" data-refresh>Refresh</button>')}
     <div class="settings-grid"><section class="panel"><h2>Nextcloud sync</h2>
-      <p>${escape(status.sync_state || "Idle")}</p>${synced && Number.isFinite(synced.getTime()) ? `<p class="muted small">Last sync ${escape(synced.toLocaleString())}</p>` : ""}
-      ${status.error ? `<p class="error">${escape(status.error)}</p>` : ""}</section>
+      <div class="sync-details">${summary}</div></section>
     <section class="panel"><h2>Imports</h2>${imports.length ? `<ul class="log-list">${imports.join("")}</ul>` : '<p class="muted">No import activity yet.</p>'}</section>
     ${warnings.length ? `<section class="panel"><h2>Warnings</h2><ul class="log-list">${warnings.map((item) => `<li>${escape(typeof item === "string" ? item : item.message || display(item))}</li>`).join("")}</ul></section>` : ""}</div>`;
+  target.querySelector(".sync-details").logs = logs;
   target.querySelector("[data-refresh]").addEventListener("click", () => refresh().catch(report));
   for (const button of target.querySelectorAll("[data-import-pdf]")) {
     button.addEventListener("click", () => openImportedPdf(button.dataset.importPaper, button.dataset.importPdf).catch(report));

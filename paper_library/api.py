@@ -42,6 +42,7 @@ from .migration import (
 from .pdfs import inspect_pdf, managed_annotation_refs, normalize_doi, original_annotations, read_only, validate_annotation
 from .store import DIGEST, FIELDS, ID, normalize_library_timestamp, operation, stable_id
 from .sync import SyncError, fetch_attachment, probe_webdav, synchronize, webdav_connection
+from .sync_progress import SyncProgress
 
 
 STATIC = Path(__file__).parent / "static"
@@ -226,6 +227,7 @@ def create_app(root=None, *, run_worker=True):
     download_locks = [Lock() for _ in range(32)]
     server_revision = secrets.token_hex(8)
     status_snapshot = None
+    sync_progress = None
     catalog_snapshot = None
     credential_service = f"Elementley {store.root}"
     mendeley_service = f"{credential_service} Mendeley"
@@ -299,34 +301,41 @@ def create_app(root=None, *, run_worker=True):
                 library.warnings["index-worker"] = str(error)
 
     def sync(*, defer_indexes=False):
+        nonlocal sync_progress
         if not library.sync_lock.acquire(blocking=False):
             return {"status": "syncing"}
         try:
             settings = library.settings()
             if not settings["webdav_url"]:
                 return {"status": "not_configured"}
+            sync_progress = SyncProgress()
+            library.sync_state = "syncing"
+            library.sync_error = None
             password = credentials(settings)
             if not password:
                 raise ValueError("Enter a Nextcloud app password in Settings")
-            library.sync_state = "syncing"
             pending = [job["commit"] for job in store.records("jobs").values()
                        if job.get("commit") and job.get("state") == "imported" and not store.published(job["commit"])]
             result = synchronize(store, settings["webdav_url"], settings["webdav_username"], password,
                                  verify_commits=pending, file_hash=library.managed_digest,
-                                 before_repair=library.queue_object_repair, stop=stopped)
+                                 before_repair=library.queue_object_repair, stop=stopped, progress=sync_progress)
             store.mark_published(result["published"])
             if result["downloaded"] or result.get("fetched") or result["repaired"] or library.pending_object_repairs():
+                sync_progress.update("refreshing")
                 if defer_indexes:
                     reconcile_in_background()
                 else:
                     library.reconcile()
                 if library.pending_object_repairs():
                     raise ValueError("A repaired attachment still needs its local copy rebuilt. See Activity.")
+            sync_progress.update("complete" if result["status"] == "ok" else "waiting")
             library.sync_state = result["status"]
             library.sync_error = None
             library.last_sync = datetime.now(timezone.utc).isoformat()
             return result
         except Exception as error:
+            if sync_progress is not None:
+                sync_progress.update("interrupted" if stopped.is_set() else "error")
             library.sync_state = "error"
             library.sync_error = str(error)
             raise
@@ -374,7 +383,7 @@ def create_app(root=None, *, run_worker=True):
             for thread in threads:
                 thread.join()
 
-    app = FastAPI(title="Elementley", version="0.1.4", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.5", lifespan=lifespan)
     app.state.stop_workers = stopped
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -467,6 +476,7 @@ def create_app(root=None, *, run_worker=True):
                     **(citation_review if citation_review is not None else review_summary(articles)),
                 })
             return {"sync_state": library.sync_state, "last_sync": library.last_sync, "error": library.sync_error,
+                    "sync_progress": sync_progress.snapshot() if sync_progress else None,
                     "library_id": store.library_id, "device_id": store.actor, "backend_version": app.version,
                     "library_revision": f"{server_revision}:{revision}:{store.download_revision}",
                     "pdf_revision": f"{server_revision}:{store.pdf_revision}",

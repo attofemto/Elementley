@@ -106,6 +106,7 @@ class Store:
             self.actor = new_id()
             self.set_settings({"actor": self.actor})
         self.history = {}
+        self._branch_roots = {}
         self.pdf_revision = 0
         self.download_revision = 0
         self.search_revision = 0
@@ -345,9 +346,13 @@ class Store:
             if cid not in seen:
                 seen.add(cid)
                 change = self.history[cid]
-                if change["actor"] == target_change["actor"] and change["seq"] >= target_change["seq"]:
-                    return True
-                pending.extend(change["parents"])
+                if change["actor"] == target_change["actor"]:
+                    # Validation requires all earlier changes by a device to be its ancestors.
+                    if change["seq"] >= target_change["seq"]:
+                        return True
+                    continue
+                # This uninterrupted run contains no writes by the target device.
+                pending.extend(self.history[self._branch_roots[cid]]["parents"])
         return False
 
     def _causal_versions(self, kind, key, field, parents):
@@ -355,12 +360,17 @@ class Store:
             return self.versions.get((kind, key, field), ())
         writes = self.values.get((kind, key), {}).get(field, ())
         frontier = []
+        branch = self._branch_roots[next(iter(parents))] if len(parents) == 1 else None
         # Reverse ingest order visits descendants before ancestors.
         for cid, value in reversed(writes):
             if self._in_ancestry(cid, parents) and not any(
                 self._in_ancestry(cid, self.history[other]["parents"]) for other, _ in frontier
             ):
                 frontier.append((cid, value))
+                # All paths from the sole parent go through an earlier write on
+                # its own linear branch. No older write can also be current.
+                if self._branch_roots[cid] == branch:
+                    break
         return frontier
 
     def _causal_values(self, kind, key, field, parents):
@@ -479,6 +489,14 @@ class Store:
         activity = list(self._paper_activity(writes, parents))
         activity.extend(self._collection_activity(writes, parents))
         self.history[cid] = change
+        # Index a single pointer per change, rebuilt on replay. A merge or
+        # change of device ends a run, so no alternate ancestry path is lost.
+        root = cid
+        if len(parents) == 1:
+            parent = change["parents"][0]
+            if self.history[parent]["actor"] == change["actor"]:
+                root = self._branch_roots[parent]
+        self._branch_roots[cid] = root
         if any(kind == "annotation" or (kind == "attachment" and field in {"article", "base", "format", "role"})
                for kind, _, field, _ in writes):
             self.pdf_revision += 1

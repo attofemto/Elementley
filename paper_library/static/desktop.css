@@ -32,7 +32,7 @@ h2 { letter-spacing: -.015em; }
 }
 .brand { color: #27395e; font-size: 1.2rem; gap: 8px; font-weight: 720; }
 .brand-mark { display: block; flex: 0 0 23px; object-fit: contain; }
-.topbar-tools { gap: 3px; min-width: 0; }
+.topbar-tools { gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .topbar-utilities, .topbar-navigation { display: flex; align-items: center; gap: 3px; }
 .topbar-utilities { margin-inline-start: auto; }
 .topbar-navigation .button[aria-current="page"] { border-color: #bdc9dc; background: #e7edf7; color: var(--deep); }
@@ -52,6 +52,31 @@ h2 { letter-spacing: -.015em; }
 .sync-button { color: var(--ink); border-color: var(--line); }
 .sync-button:hover { background: var(--soft); }
 .status-dot { width: 7px; height: 7px; background: #5275ad; }
+.sync-button[data-state="syncing"] {
+  position: relative; overflow: hidden; color: var(--deep);
+  font-variant-numeric: tabular-nums; background: #edf3fd; border-color: #b4c6e8;
+}
+.sync-button[data-state="syncing"]::after {
+  content: ""; position: absolute; inset: auto auto 0 0;
+  width: var(--sync-percent); height: 2px; background: var(--accent);
+}
+.sync-button.sync-stalled { background: #fff7ea; border-color: #dfc79c; color: var(--warning); }
+.sync-button.sync-stalled .status-dot { animation: none; background: #ad741f; }
+.sync-button.sync-stalled::after { background: #ad741f; }
+.sync-details { font-variant-numeric: tabular-nums; }
+.sync-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.sync-summary strong { color: var(--deep); }
+.sync-summary span:last-child { margin-inline-start: auto; }
+.sync-details progress { display: block; width: 100%; height: 10px; margin-top: 6px; accent-color: var(--accent); }
+.sync-metrics, .sync-timings { display: grid; margin: 12px 0; gap: 6px; }
+.sync-metrics { grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); }
+.sync-metrics div { background: #f0f4fb; padding: 6px 10px; border-radius: 4px; }
+.sync-details dt { font-size: .92rem; color: var(--muted); }
+.sync-details dd { margin: 0; }
+.sync-metrics dd { font-size: 1.15rem; font-weight: 600; color: var(--deep); }
+.sync-details h3 { margin: 14px 0 0; font-size: 1rem; }
+.sync-timings { grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: 4px 22px; margin-top: 5px; }
+.sync-timings div { display: flex; gap: 8px; justify-content: space-between; border-bottom: 1px solid var(--surface); }
 
 .document-tabs {
   position: sticky;
@@ -342,6 +367,9 @@ label input, label select, label textarea, .field input, .field select, .field t
 }
 @media (max-width: 390px) {
   .topbar-tools .button { padding-inline: 2px; font-size: .82rem; }
+}
+@media (max-width: 460px) {
+  .topbar:has(.sync-button[data-state="syncing"]) .brand span { display: none; }
 }
 @media (max-width: 500px) {
   .workspace { grid-template-columns: minmax(83px, 28vw) minmax(0, 1fr); }

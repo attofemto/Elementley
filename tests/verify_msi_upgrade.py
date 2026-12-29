@@ -183,7 +183,7 @@ def verify(folder, baseline):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", choices=("0.1.0", "0.1.1", "0.1.2", "0.1.3"), default="0.1.3")
+    parser.add_argument("--baseline", choices=("0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"), default="0.1.4")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="elementley-msi-lifecycle-") as work:
         verify(Path(work).resolve(), args.baseline)
