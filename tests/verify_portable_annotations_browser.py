@@ -317,7 +317,7 @@ def verify(root, poppler, openssl, browser, evidence_png):
         isolated_app(root / "library") as (url, client),
     ):
         client.patch(API + "/settings", json={
-            "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+            "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
         }).raise_for_status()
         titles_and_attachments = {path: upload(client, path) for path in originals}
         with isolated_page(browser, url) as page:

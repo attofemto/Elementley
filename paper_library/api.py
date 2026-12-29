@@ -257,7 +257,7 @@ def create_app(root=None, *, run_worker=True):
                 except keyring.errors.KeyringError:
                     raise HTTPException(503, "Windows credential storage is unavailable.") from None
                 if not password:
-                    raise HTTPException(503, "Connect to Nextcloud in Settings to download this file.")
+                    raise HTTPException(503, "Set up WebDAV sync in Settings to download this file.")
                 try:
                     fetch_attachment(store, settings["webdav_url"], settings["webdav_username"], password, digest,
                                      file_hash=library.managed_digest, before_repair=library.queue_object_repair)
@@ -313,7 +313,7 @@ def create_app(root=None, *, run_worker=True):
             library.sync_error = None
             password = credentials(settings)
             if not password:
-                raise ValueError("Enter a Nextcloud app password in Settings")
+                raise ValueError("Enter your WebDAV or share password in Settings.")
             pending = [job["commit"] for job in store.records("jobs").values()
                        if job.get("commit") and job.get("state") == "imported" and not store.published(job["commit"])]
             result = synchronize(store, settings["webdav_url"], settings["webdav_username"], password,
@@ -383,7 +383,7 @@ def create_app(root=None, *, run_worker=True):
             for thread in threads:
                 thread.join()
 
-    app = FastAPI(title="Elementley", version="0.1.5", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.6", lifespan=lifespan)
     app.state.stop_workers = stopped
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -510,9 +510,9 @@ def create_app(root=None, *, run_worker=True):
         settings = {**library.settings(), **data}
         url, username = settings["webdav_url"], settings["webdav_username"]
         if not isinstance(url, str) or not isinstance(username, str) or len(url) > 2048 or len(username) > 2048:
-            raise ValueError("Check the Nextcloud folder URL and username.")
+            raise ValueError("Check the WebDAV folder URL and username.")
         if password is not None and not isinstance(password, str):
-            raise ValueError("Enter a Nextcloud app or share password.")
+            raise ValueError("Enter a WebDAV or share password.")
         if url:
             try:
                 parsed = urlsplit(url)
@@ -522,32 +522,32 @@ def create_app(root=None, *, run_worker=True):
                 if not valid:
                     raise ValueError
             except ValueError:
-                raise ValueError("Enter an HTTPS Nextcloud folder URL without credentials, query or fragment.") from None
+                raise ValueError("Enter an HTTPS WebDAV folder URL without credentials, query or fragment.") from None
             _, login = webdav_connection(url, username)
             if login != username:
                 settings["webdav_username"] = data["webdav_username"] = login
         if password and (not url or not settings["webdav_username"]):
-            raise ValueError("Enter a sync folder URL and a username, or paste a Nextcloud share link.")
+            raise ValueError("Enter a WebDAV folder URL and username, or paste a supported share link.")
         return settings, password
 
     @app.post(API + "/settings/test-connection")
     def test_connection(data: dict):
         if set(data) - {"webdav_url", "webdav_username", "webdav_password"}:
-            raise ValueError("Only Nextcloud connection details can be tested.")
+            raise ValueError("Only WebDAV connection details can be tested.")
         settings, password = connection_settings(data)
         url, username = settings["webdav_url"], settings["webdav_username"]
         if not url:
-            raise ValueError("Enter a Nextcloud sync folder URL.")
+            raise ValueError("Enter an HTTPS WebDAV folder URL.")
         if not username:
-            raise ValueError("Enter your Nextcloud username for this WebDAV account.")
-        share = webdav_connection(url, "")[1] == "anonymous"
+            raise ValueError("Enter your WebDAV username.")
+        share = username == "anonymous" and webdav_connection(url, "")[1] == "anonymous"
         if not password:
             try:
                 password = credentials(settings)
             except keyring.errors.KeyringError:
                 raise HTTPException(503, "Windows credential storage is unavailable. Enter the password to test.") from None
         if not password:
-            raise ValueError("Enter the share password." if share else "Enter your Nextcloud app password.")
+            raise ValueError("Enter the share password." if share else "Enter your WebDAV password or app password.")
         try:
             remote = probe_webdav(url, username, password)
         except SyncError as error:

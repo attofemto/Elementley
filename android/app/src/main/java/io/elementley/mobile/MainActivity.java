@@ -225,13 +225,13 @@ public final class MainActivity extends Screen {
         gap(form, 18);
         form.addView(text("Connect your library", 22, INK, true));
         gap(form, 8);
-        form.addView(text("Use the Nextcloud folder from Elementley on your PC. PDFs download when you open or save them.", 15, MUTED, false));
+        form.addView(text("Use the WebDAV sync folder set up in Elementley on your PC. PDFs download when you open or save them.", 15, MUTED, false));
         gap(form, 18);
-        url = field(form, "Share link or WebDAV folder", "https://", InputType.TYPE_TEXT_VARIATION_URI);
+        url = field(form, "WebDAV folder URL or share link", "https://", InputType.TYPE_TEXT_VARIATION_URI);
         user = field(form, "Username", "Leave blank for a share link", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        password = field(form, "Password", "Share or app password", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password = field(form, "Password", "Account, app or share password", InputType.TYPE_TEXT_VARIATION_PASSWORD);
         gap(form, 8);
-        form.addView(button("Connect to Nextcloud", true, () -> {
+        form.addView(button("Connect to WebDAV", true, () -> {
             hideKeyboard();
             library.connect(url.getText().toString().trim(), user.getText().toString().trim(),
                     password.getText().toString());
@@ -364,7 +364,7 @@ public final class MainActivity extends Screen {
         gap(form, 6);
         form.addView(text("Applies to Open PDF and offline downloads. Saved PDFs open without asking.", 14, MUTED, false));
         gap(form, 20);
-        form.addView(text("Nextcloud", 16, INK, true));
+        form.addView(text("WebDAV connection", 16, INK, true));
         int size = library.copies.size();
         paragraph(form, getResources().getQuantityString(R.plurals.pdfs, size, size) + " saved on this device");
         ScrollView scroll = new ScrollView(this);
@@ -379,8 +379,8 @@ public final class MainActivity extends Screen {
         gap(form, 6);
         TextView disconnect = button("Disconnect", false, () -> {
             settings.dismiss();
-            new AlertDialog.Builder(this).setTitle("Disconnect from Nextcloud?")
-                    .setMessage("This removes your sign-in, library index and offline copies from this device. Your Nextcloud library stays intact.")
+            new AlertDialog.Builder(this).setTitle("Disconnect from WebDAV?")
+                    .setMessage("This removes your sign-in, library index and offline copies from this device. Your library stays on the server.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Disconnect", (d, w) -> library.disconnect()).show();
         });
@@ -392,9 +392,9 @@ public final class MainActivity extends Screen {
     private void renewConnection() {
         LinearLayout form = stack();
         form.setPadding(dp(20), dp(12), dp(20), 0);
-        EditText link = field(form, "Share link or WebDAV folder", "https://", InputType.TYPE_TEXT_VARIATION_URI);
+        EditText link = field(form, "WebDAV folder URL or share link", "https://", InputType.TYPE_TEXT_VARIATION_URI);
         EditText account = field(form, "Username", "Leave blank for a share link", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        EditText secret = field(form, "Password", "Share or app password", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText secret = field(form, "Password", "Account, app or share password", InputType.TYPE_TEXT_VARIATION_PASSWORD);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         new AlertDialog.Builder(this).setTitle("Reconnect this library").setView(scroll)
@@ -532,7 +532,7 @@ public final class MainActivity extends Screen {
     private void confirmRemoval(String digest) {
         new AlertDialog.Builder(this).setTitle("Remove offline copy?")
                 .setMessage("This removes the downloaded PDF from every entry that uses it on this device. "
-                        + "Your notes and the Nextcloud file will stay in place.")
+                        + "Your notes and the file on the server will stay in place.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, w) -> library.remove(digest)).show();
     }

@@ -13,8 +13,8 @@ from verify_pdf_reader_browser import write_text_pdf
 
 APP = Path(__file__).resolve().parents[1]
 PACKAGE_FILES = (
-    "tests/verify_windows_nextcloud_hosts.py",
-    "Windows Nextcloud rehearsal.md",
+    "tests/verify_windows_webdav_hosts.py",
+    "Windows WebDAV rehearsal.md",
 )
 FIXTURES = {
     "Merge": ("Agreed merge paper", "Workstation highlight phrase", "Laptop highlight phrase"),

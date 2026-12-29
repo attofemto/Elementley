@@ -45,7 +45,7 @@ def sign_in(client, *, remember=True):
 
 def test_remembered_mendeley_survives_apply_and_restart_then_disconnects(tmp_path, monkeypatch):
     root = tmp_path / "device"
-    vault = {(f"Elementley {root}", "nextcloud-account"): "nextcloud-fixture"}
+    vault = {(f"Elementley {root}", "webdav-account"): "webdav-fixture"}
     monkeypatch.setattr(keyring, "get_password", lambda service, account: vault.get((service, account)))
     monkeypatch.setattr(keyring, "set_password", lambda service, account, secret: vault.__setitem__((service, account), secret))
     monkeypatch.setattr(keyring, "delete_password", lambda service, account: vault.pop((service, account)))
@@ -81,7 +81,7 @@ def test_remembered_mendeley_survives_apply_and_restart_then_disconnects(tmp_pat
     with TestClient(api.create_app(root, run_worker=False), headers=WRITE) as reopened:
         status = reopened.get(ROUTE + "/status").json()
         assert not status["connected"] and "remembered" not in status
-    assert list(vault.values()) == ["nextcloud-fixture"]
+    assert list(vault.values()) == ["webdav-fixture"]
 
 
 def test_credential_write_failure_keeps_current_sign_in_available(tmp_path, monkeypatch):

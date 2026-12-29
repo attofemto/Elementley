@@ -37,16 +37,16 @@ final class DavListing extends DefaultHandler {
         String xml = new String(raw, UTF_8);
         // Android's SAX implementation does not support every desktop JAXP feature.
         // Restrict parsing to an already-decoded UTF-8 character source without DTDs.
-        if (xml.contains("<!DOCTYPE")) throw new IOException("Unexpected Nextcloud XML document type.");
+        if (xml.contains("<!DOCTYPE")) throw new IOException("Unexpected WebDAV XML document type.");
         DavListing listing = new DavListing(url, folders);
         SAXParserFactory factory = SAXParserFactory.newInstance();
         factory.setNamespaceAware(true);
         try {
             factory.newSAXParser().parse(new InputSource(new StringReader(xml)), listing);
         } catch (ParserConfigurationException | SAXException e) {
-            throw new IOException("Invalid Nextcloud folder listing.", e);
+            throw new IOException("Invalid WebDAV folder listing.", e);
         }
-        if (!listing.foundSelf) throw new IOException("Nextcloud did not identify the requested folder.");
+        if (!listing.foundSelf) throw new IOException("The WebDAV server did not identify the requested folder.");
         return listing.entries;
     }
 

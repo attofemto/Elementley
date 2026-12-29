@@ -1,6 +1,6 @@
 # Elementley
 
-Elementley is an independent clone of Mendeley Desktop. Each Windows PC can keep the full library offline or download individual documents when you open them. The Android reader connects directly to the same Nextcloud WebDAV folder and saves individual PDFs on request.
+Elementley is an independent clone of Mendeley Desktop. Each Windows PC can keep the full library offline or download individual documents when you open them. The Android reader connects directly to the same HTTPS WebDAV folder and saves individual PDFs on request.
 
 ## Screenshots
 
@@ -12,14 +12,14 @@ Both views use a fictional demo library.
 
 ## Read on Android
 
-Install the [Android APK](dist/Elementley-0.2.5-android.apk) on Android 8 or later. Install version 0.2.5 over your current release to keep your saved papers and pending annotations. Sync the library from Windows to Nextcloud once. The PC can then be turned off.
+Install the [Android APK](dist/Elementley-0.2.6-android.apk) on Android 8 or later. Install version 0.2.6 over your current release to keep your saved papers and pending annotations. Sync the library from Windows to a writable WebDAV folder once. The PC can then be turned off.
 
-1. In Elementley on Android, paste the HTTPS **Sync folder URL** from the Windows settings. For a Nextcloud share link, leave **Username** blank and enter the share password. For an account WebDAV URL, use your username and app password.
-2. Tap **Connect to Nextcloud**. Once Nextcloud verifies the library, Elementley encrypts the connection details and password on your phone using Android Keystore. The library opens immediately. Browse, search and open available PDFs while more papers, collections and notes appear. The progress bar counts changes, which can include many papers or just one edit.
+1. In Elementley on Android, paste the folder URL from **Settings → WebDAV sync** on Windows. For an account, enter your username and password or app password. For a supported share link, leave **Username** blank and enter the share password.
+2. Tap **Connect to WebDAV**. Once Elementley verifies the library, it encrypts the connection details and password on your phone using Android Keystore. The library opens immediately. Browse, search and open available PDFs while more papers, collections and notes appear. The progress bar counts changes, which can include many papers or just one edit.
 3. Type to filter the list immediately. Tap **All fields** to restrict matching to author, title, year, publication, DOI, tag or citation key. Tap a paper to see its abstract and files. **Open PDF** uses a temporary download. The reader opens full screen. Tap the page once to show or hide controls. Tap the page number to jump, or choose **Notes** to see saved annotations.
 4. Tap the download icon beside a paper to keep the main PDF. To keep a supplementary PDF, choose **Make available offline** under that file. Open **Offline** to read saved copies without a connection. Each download keeps the selected revision. If its desktop file is replaced, save the replacement separately.
 
-**Pause** stops the transfer and **Resume** continues with the verified changes already on your phone. The app retries temporary connection problems. If Android stops Elementley, reopen it to resume the initial load. Editing becomes available when the full library history has been checked. Use the refresh arrow for later changes from the desktop. On a private network, the phone needs access to Nextcloud when connecting or opening an online PDF.
+**Pause** stops the transfer and **Resume** continues with the verified changes already on your phone. The app retries temporary connection problems. If Android stops Elementley, reopen it to resume the initial load. Editing becomes available when the full library history has been checked. Use the refresh arrow for later changes from the desktop. On a private network, the phone needs access to the WebDAV server when connecting or opening an online PDF.
 
 ### Combine filters on Android
 
@@ -44,14 +44,14 @@ New offline downloads remember which paper and attachment you chose, even when o
 
 - Hold a word and drag across the passage, or tap the page to reveal **Highlight** and drag. Rotating the phone preserves the draft and selection for the same PDF. Choose **Save highlight** or **Comment** to attach text to the highlight.
 - For a standalone comment, tap **Comment** with no selection, then tap a spot on the page. This also works on scans. Tap a saved mark to read its comment or open **Notes** to jump to a page.
-- Each edit saves locally. Elementley queues the annotations and sends them automatically over Wi-Fi, including while the app is in the background. The Nextcloud folder needs write access. If the server requires a VPN, keep it connected on Wi-Fi. Tap a pending sync message to retry.
+- Each edit saves locally. Elementley queues the annotations and sends them automatically over Wi-Fi, including while the app is in the background. The sync folder needs write access. If the server requires a VPN, keep it connected on Wi-Fi. Tap a pending sync message to retry.
 - The Windows app applies incoming annotations to the managed PDF during its next sync. The paper keeps its existing collections. Use the Android refresh arrow to pick up changes made on another device.
 
 Removing a download affects only this phone. **Sign in again** updates credentials for the same library. After pending annotations sync, **Disconnect** clears the local sign-in, index and downloads. [Android build and test instructions](android/README.md)
 
 ## Install on Windows
 
-1. Download [Elementley 0.1.5 for Windows x64](dist/Elementley-0.1.5-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.5-win-x64.msi.sha256)
+1. Download [Elementley 0.1.6 for Windows x64](dist/Elementley-0.1.6-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.6-win-x64.msi.sha256)
 2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
 3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
@@ -62,7 +62,7 @@ The 28 MB download installs about 103 MB of app files. The MSI includes Python, 
 For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
 ```bat
-msiexec.exe /i ".\Elementley-0.1.5-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
+msiexec.exe /i ".\Elementley-0.1.6-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
 
 ### Upgrade or uninstall on Windows
@@ -121,7 +121,7 @@ Choose **Add tags** with multiple papers selected to append tags to their curren
 
 Use the star and status dot in the literature table to set Favorite and Read or Unread. Choose a column heading to sort. **Added** uses the recorded import date or an available Mendeley creation date. A dash shows an unknown date.
 
-**Favorites** lists starred papers. **Unsorted** lists papers outside all collections. **Recently Added** includes papers added up to 14 calendar dates ago. **Recently Read** shows papers from the 20 most recently opened PDF attachments, with the **Last Read** column. Opening a PDF records reading history independently of its Read or Unread status. That history syncs when Nextcloud is configured.
+**Favorites** lists starred papers. **Unsorted** lists papers outside all collections. **Recently Added** includes papers added up to 14 calendar dates ago. **Recently Read** shows papers from the 20 most recently opened PDF attachments, with the **Last Read** column. Opening a PDF records reading history independently of its Read or Unread status. That history syncs when WebDAV sync is configured.
 
 Use **Add reference** to enter a citation before you have a PDF. If you're in a collection, Elementley files the reference there and includes it in that collection's `.bib` export. When the file is available, select the reference and use **Contents → Main PDF → Attach main PDF**. The attachment keeps the reference's existing metadata, citation key, date, and collections.
 
@@ -153,19 +153,21 @@ Select **Move to Trash** to hide a paper from active collections, search results
 4. To import the full library, choose **Full Mendeley library** and supply the archive root. Expand **Exact PDF matches**, **Collections**, and **Papers without local PDFs** in the preview when available. Choose a PDF for each DOI suggestion you can confirm before importing. You can reopen a completed preview while the backend is running and Mendeley remains connected. Review your DOI selections after reopening.
 5. After import, check collections, citation keys, and an annotated managed PDF. The migration report identifies unmatched files and legacy annotations skipped because their exact file or coordinates could not be verified. The app disconnects the Mendeley account after migration.
 
-## Connect another PC through Nextcloud
+## Connect another PC through WebDAV
 
-1. In Nextcloud, choose a dedicated folder for Elementley synchronization. In the first PC’s **Settings**, paste a password-protected share link with editing access and enter its share password. You can also enter the folder’s HTTPS WebDAV URL, your Nextcloud username, and a Nextcloud app password. An account URL typically ends with `/remote.php/dav/files/your-username/Elementley`. [Nextcloud WebDAV](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
+Use a dedicated, writable folder on an HTTPS WebDAV server. Elementley uses HTTP Basic authentication over TLS. The server must support listing and creating folders (`PROPFIND`, `MKCOL`), reading and writing files (`GET`, `PUT`), moving files without overwriting existing ones (`MOVE` with `Overwrite: F`), and deleting temporary uploads (`DELETE`). Android also uses `HEAD` when publishing annotations. A plain HTTPS download link cannot provide these operations.
+
+1. Open **Settings → WebDAV sync** on the first PC. Enter the direct folder URL, for example `https://dav.example.org/storage/Elementley`, and the account credentials. Existing supported share links continue to work.
 2. Choose **Test connection** to check the folder before saving, then **Save settings** and use **Sync**. Check **Activity** for the result. The application stores PDF bases and change records in the remote folder. The organized PDFs and BibTeX files are generated on each PC.
-3. Install the same Elementley version on the other PC. Start with an empty local library and point **Settings → Nextcloud WebDAV** at the same folder. Before saving, choose whether to **Keep all documents offline on this PC**. Save and sync. Each PC can use its own watched, managed, and BibTeX directories.
+3. Install the same Elementley version on the other PC. Start with an empty local library and point **Settings → WebDAV sync** at the same folder. Before saving, choose whether to **Keep all documents offline on this PC**. Save and sync. Each PC can use its own watched, managed, and BibTeX directories.
 4. Changes made offline are queued. After both PCs reconnect, check **Conflicts** for edits that need a decision. Confirmed resolutions synchronize like other changes.
 
-### Check the running version and Nextcloud connection
+### Check the running version and WebDAV connection
 
 Open **Settings** to see **Running backend**. This version comes from the process serving that window. After an upgrade, reopen Elementley from the Start menu if the older service is still running.
 
-- **Share link** — Paste the password-protected share URL and enter the share password. Elementley hides the username field and supplies Nextcloud’s required `anonymous` login internally. [Nextcloud public WebDAV authentication](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
-- **WebDAV account** — Enter the account folder URL, your Nextcloud username, and an app password.
+- **WebDAV account** — Enter the direct folder URL, your username and a password or app password. For a folder whose path ends in `/s/name`, choose **Use WebDAV account** if Elementley detects a share link.
+- **Share link** — Use a password-protected link such as `/s/token` or `/index.php/s/token` on servers that expose shares at `/public.php/dav/files/token`. Elementley supplies the share login internally. Enter the share password.
 - **Test connection** checks read access to the folder and looks for the library identifier. It uses the password you entered or the password saved for that exact account and URL. It does not save settings, upload files, start a sync, or test write permission.
 
 For a private server, run **Test connection** on the affected PC. A DNS error means the PC could not resolve the server name. If the server uses Tailscale, check that the PC is connected to the right network and using its DNS settings. If the test succeeds and sync fails, check **Activity** for the failing step and confirm that the folder allows editing. When reporting an issue, share the version and the error text. Keep the link and password private.
@@ -187,7 +189,7 @@ The running backend exposes these counters and timings in `sync_progress` at `/a
 Both modes upload new PDFs and supplementary files and sync metadata, collections, and annotations. You can search the whole catalog and export collection bibliographies in either mode.
 
 - Leave **Keep all documents offline on this PC** checked (the default) to download every file. After sync completes, you can open any paper offline.
-- Uncheck it to save disk space on that PC. Browse the catalog and synced notes without downloading attachments. Open or download a **Cloud only** file while connected to Nextcloud to keep it on this PC. Its supplement is a separate download. Full-text search covers PDFs indexed on this PC.
+- Uncheck it to save disk space on that PC. Browse the catalog and synced notes without downloading attachments. Open or download a **Cloud only** file while connected to the server to keep it on this PC. Its supplement is a separate download. Full-text search covers PDFs indexed on this PC.
 
 Turning the option off keeps existing copies. Turn it back on and sync to download the remaining files. The choice stays on this PC.
 
@@ -212,11 +214,11 @@ python -m venv .venv
 
 With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
 
-On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.4 backend, repair, settings persistence, and removal. The test retrieves the selected older MSI and its checksum from local Git history into a temporary folder. For a shallow checkout, supply both files in `dist/` or use a full clone. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
+On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.5 backend, repair, settings persistence, and removal. The test retrieves the selected older MSI and its checksum from local Git history into a temporary folder. For a shallow checkout, supply both files in `dist/` or use a full clone. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
 
 Run `tests\verify_connection_browser.py` to check the running version, share links, account usernames, password handling and read-only tests in Edge with synthetic credentials and a simulated server.
 
-Run `tests\verify_on_demand_browser.py` to test the per-PC download setting, cloud-only browsing, and offline reopening with disposable libraries and simulated Nextcloud storage.
+Run `tests\verify_on_demand_browser.py` to test the per-PC download setting, cloud-only browsing, and offline reopening with disposable libraries and a simulated WebDAV server.
 
 Run `tests\verify_literature_browser.py` to test the compact table and paper-state controls. Run `tests\verify_article_trash_browser.py` to test Trash, Restore, and conflict updates across browser tabs. Both use disposable libraries.
 
@@ -242,8 +244,8 @@ Run `tests\verify_metadata_browser.py` with Tesseract installed and internet acc
 
 Run `tests\verify_author_extraction_browser.py` with the original Chemical Physics and Science PDFs from the two author reports, in that order. The runner verifies the input hashes, imports both PDFs one after the other through **Add files**, and compares the authors in the library and reader with the printed bylines.
 
-For a live rehearsal, use fresh app data on two PCs, a dedicated test Nextcloud folder, and copies of sample PDFs. Annotate the same PDF on both PCs while disconnected and edit one metadata field differently on each. Reconnect in both orders, check that both highlights appear in an independent reader, resolve the field conflict, and check that a fresh library can download the result. Drop another PDF while the browser is closed, locate it by page text, and compile a LaTeX document using a generated collection’s `.bib` file.
+For a live rehearsal, use fresh app data on two PCs, a dedicated test WebDAV folder, and copies of sample PDFs. Annotate the same PDF on both PCs while disconnected and edit one metadata field differently on each. Reconnect in both orders, check that both highlights appear in an independent reader, resolve the field conflict, and check that a fresh library can download the result. Drop another PDF while the browser is closed, locate it by page text, and compile a LaTeX document using a generated collection’s `.bib` file.
 
-`tests\verify_windows_nextcloud_hosts.py` records the separate-PC evidence. Use `prepare <empty-home> <rehearsal-uuid> <first-editor> <role>` on each PC before launching Elementley with `PAPER_LIBRARY_HOME` set to that home. Use `workstation`, `laptop`, and `fresh` as role names. All three PCs use the same UUID and first-editor name for one reconnect order. Run `capture <test-home> <empty|offline|conflicted|converged> <receipt.json>` at each applicable checkpoint. Then use `compare <workstation.json> <laptop.json> <fresh.json>` with the converged receipts. The comparison checks three distinct Windows installations, the canonical change journal, attachment checksums, and local PDF and BibTeX outputs. Keep the offline and conflict receipts with the comparison, and use fresh homes and a separate test folder for the other reconnect order.
+`tests\verify_windows_webdav_hosts.py` records the separate-PC evidence. Use `prepare <empty-home> <rehearsal-uuid> <first-editor> <role>` on each PC before launching Elementley with `PAPER_LIBRARY_HOME` set to that home. Use `workstation`, `laptop`, and `fresh` as role names. All three PCs use the same UUID and first-editor name for one reconnect order. Run `capture <test-home> <empty|offline|conflicted|converged> <receipt.json>` at each applicable checkpoint. Then use `compare <workstation.json> <laptop.json> <fresh.json>` with the converged receipts. The comparison checks three distinct Windows installations, the canonical change journal, attachment checksums, and local PDF and BibTeX outputs. Keep the offline and conflict receipts with the comparison, and use fresh homes and a separate test folder for the other reconnect order.
 
-The opt-in Nextcloud integration suite runs against a disposable account on a real WebDAV server. Set `ELEMENTLEY_NEXTCLOUD_TEST_URL` to that account's WebDAV root and supply `ELEMENTLEY_NEXTCLOUD_TEST_USER` and `ELEMENTLEY_NEXTCLOUD_TEST_PASSWORD` in the test process. Run `pytest tests/test_nextcloud_live.py -q`. When the server uses HTTPS, the suite also tests saving a test app password in Windows Credential Manager and signing in through Elementley's Settings API.
+The opt-in integration suite uses a disposable account on a WebDAV server running on the same PC. Set `ELEMENTLEY_WEBDAV_TEST_URL` to an existing loopback test folder, for example `https://127.0.0.1:8443/storage`, and supply `ELEMENTLEY_WEBDAV_TEST_USER` and `ELEMENTLEY_WEBDAV_TEST_PASSWORD` in the test process. Run `pytest tests/test_webdav_live.py -q`. When the server uses HTTPS, the suite also tests saving a test app password in Windows Credential Manager and signing in through Elementley's Settings API.

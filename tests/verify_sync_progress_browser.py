@@ -43,7 +43,7 @@ def verify(browser, root):
         page.reload()
         button = page.locator("#sync-button")
         expect(button).to_have_text("Sync 210 / 5,000")
-        expect(page.locator("#empty-library-hint")).to_contain_text("Syncing with Nextcloud")
+        expect(page.locator("#empty-library-hint")).to_contain_text("Syncing via WebDAV")
         expect(button).to_have_attribute("data-state", "syncing")
         assert "231 changes downloaded" in button.get_attribute("title")
         assert len(loads) == 1, loads
@@ -72,6 +72,8 @@ def verify(browser, root):
         # Clicking active progress opens Activity instead of starting another sync.
         button.click()
         summary = page.locator(".sync-details")
+        expect(page.get_by_role("heading", name="WebDAV sync", exact=True)).to_be_visible()
+        expect(summary.locator(".sync-timings")).to_contain_text("Scanning sync folder")
         expect(summary).to_contain_text("Receiving changes")
         expect(summary).to_contain_text("1m 18s elapsed")
         expect(summary).to_contain_text("Last progress 1s ago")
@@ -130,6 +132,7 @@ def verify(browser, root):
         status.update(sync_state="idle", error=None, sync_progress=None)
         refresh.click()
         expect(button).to_have_text("Sync")
+        expect(button).to_have_attribute("title", "Sync via WebDAV")
         expect(summary).to_have_text("idle")
 
 

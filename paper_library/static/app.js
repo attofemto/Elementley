@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
-import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=38f98fa24b31";
-import { renderActivity, renderConflicts, renderSettings, renderSyncButton } from "./workspace.js?v=0993c39cf676";
+import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=28d9cf289dbb";
+import { renderActivity, renderConflicts, renderSettings, renderSyncButton } from "./workspace.js?v=b2fd6fd4407b";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";
@@ -81,7 +81,7 @@ function fileAvailability(attachment, prefix = "") {
   const label = availability(attachment);
   if (!label) return "";
   const local = attachment.available_offline;
-  const hint = local ? "Saved on this PC. No connection needed." : "Downloads from Nextcloud when opened and stays on this PC.";
+  const hint = local ? "Saved on this PC. No connection needed." : "Downloads from the server when opened and stays on this PC.";
   return `<span class="file-availability" data-storage="${local ? "local" : "cloud"}" title="${hint}">${local ? localIcon : cloudIcon}${prefix}${label}</span>`;
 }
 
@@ -116,7 +116,7 @@ function updateEmptyLibrary() {
   const hint = byId("empty-library-hint");
   if (!hint) return;
   hint.textContent = state.status.sync_state === "syncing"
-    ? "Syncing with Nextcloud. Papers will appear here as changes are applied."
+    ? "Syncing via WebDAV. Papers will appear here as changes are applied."
     : "Import PDFs here or drop them into your watched inbox.";
 }
 
@@ -573,7 +573,7 @@ function renderDetail() {
   byId("merge-selected-papers").disabled = !canEditSelection;
   const pdf = mainPdf(article);
   byId("toolbar-open").disabled = !pdf;
-  byId("toolbar-open").title = pdf?.available_offline === false ? "Download from Nextcloud and open PDF" : "Open PDF";
+  byId("toolbar-open").title = pdf?.available_offline === false ? "Download and open PDF" : "Open PDF";
   const copy = byId("toolbar-citation");
   copy.textContent = multiple ? "Copy citations" : "Copy citation";
   copy.disabled = !state.selected.size;
@@ -647,11 +647,11 @@ function attachmentRow(attachment, readonly) {
     `<button type="button" class="button secondary small" data-detach-attachment="${id}" aria-label="Unlink ${title} from paper">Unlink</button>`;
   if (!isPdf(attachment)) {
     return `<div class="file-row"><span class="file-name">${title}</span>
-      <a class="button secondary small" href="/api/v1/attachments/${id}/download" download aria-label="Download ${title}${cloud ? " from Nextcloud" : ""}">${cloud ? "Download from Nextcloud" : "Download"}</a>${remove}
+      <a class="button secondary small" href="/api/v1/attachments/${id}/download" download aria-label="Download ${title}${cloud ? " from the server" : ""}">${cloud ? "Download from server" : "Download"}</a>${remove}
       ${fileAvailability(attachment)}
       ${managedFileLocation(attachment)}</div>`;
   }
-  const action = cloud ? `title="Download from Nextcloud and open PDF" aria-label="Download and open ${title}${locked ? " · read only" : ""}"` : "";
+  const action = cloud ? `title="Download and open PDF" aria-label="Download and open ${title}${locked ? " · read only" : ""}"` : "";
   return `<div class="file-row"><button type="button" class="attachment-link" data-attachment="${id}" ${action}>${title}${locked ? " · read only" : ""}</button>
     ${locked ? "" : `<button type="button" class="button secondary small" data-replace-attachment="${id}">Replace PDF</button>`}${remove}
     ${fileAvailability(attachment)}

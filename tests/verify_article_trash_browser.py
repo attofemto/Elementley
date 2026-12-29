@@ -123,7 +123,7 @@ def verify_trash_restore_and_collection_removal(browser, source, root):
 def prepare_offline_conflict(left, right, source):
     for client in (left, right):
         client.patch(API + "/settings", json={
-            "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+            "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
         }).raise_for_status()
     imported = import_paper(left, source)
     article_url = f"{API}/articles/{imported['id']}"

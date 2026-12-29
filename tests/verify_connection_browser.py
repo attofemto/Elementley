@@ -11,9 +11,10 @@ from verify_article_trash_browser import API, isolated_page
 from verify_pdf_reader_browser import add_browser_options, isolated_app
 
 
-HOST = "https://nextcloud.test"
+HOST = "https://dav.example.test"
 SHARE = HOST + "/cloud/index.php/s/demo-link_71"
 ACCOUNT = HOST + "/cloud/remote.php/dav/files/research/s/library"
+AMBIGUOUS = HOST + "/dav/s/library"
 PASSWORD = "  fixture password  "
 
 
@@ -25,7 +26,7 @@ def submit(page, endpoint, label):
 
 def verify(browser, root):
     def stored_password(service, account):
-        return "saved fixture" if account == f"anonymous@{SHARE}" else None
+        return {f"anonymous@{SHARE}": "saved fixture", f"research@{AMBIGUOUS}": PASSWORD}.get(account)
 
     with (
         patch("paper_library.api.keyring.get_password", side_effect=stored_password),
@@ -47,10 +48,16 @@ def verify(browser, root):
             username = page.locator('[name="webdav_username"]')
             password = page.locator('[name="webdav_password"]')
             mode = page.locator("#connection-mode")
+            toggle = page.locator("#connection-toggle")
             result = page.locator("#connection-result")
             endpoint = "/settings/test-connection"
 
+            expect(page.get_by_role("heading", name="WebDAV sync", exact=True)).to_be_visible()
+            expect(address).to_have_accessible_name("HTTPS WebDAV folder URL")
+            expect(page.locator("#webdav-url-hint")).to_contain_text("supported share link")
             expect(mode).to_have_text("Share link")
+            expect(toggle).to_be_hidden()
+            expect(page.locator("#connection-hint")).to_contain_text("No username is needed")
             expect(username).to_be_hidden()
             expect(username).to_be_disabled()
             expect(username).to_have_value("")
@@ -66,11 +73,16 @@ def verify(browser, root):
             # A saved password applies only to its own account. Preserve the username
             # while testing a share, never exposing the generated share login.
             address.fill(ACCOUNT)
+            expect(toggle).to_be_hidden()
             expect(username).to_be_enabled()
             expect(username).to_have_value("")
             username.fill("research")
             for path in ("/s/test/", "/cloud/index.php/s/test", "/cloud/public.php/dav/files/test_2/subfolder"):
                 address.fill(HOST + path)
+                if path == "/s/test/":
+                    expect(toggle).to_have_text("Use WebDAV account")
+                else:
+                    expect(toggle).to_be_hidden()
                 expect(username).to_be_hidden()
                 expect(username).to_be_disabled()
                 expect(password).to_have_attribute("placeholder", "")
@@ -81,7 +93,8 @@ def verify(browser, root):
             expect(mode).to_have_text("WebDAV account")
             expect(username).to_be_visible()
             address.fill(ACCOUNT)
-            expect(password).to_have_accessible_name("App password")
+            expect(password).to_have_accessible_name("Password or app password")
+            expect(page.locator("#connection-hint")).to_contain_text("WebDAV username and password")
             failed = submit(page, endpoint, "Test connection")
             assert failed.status == 400
             expect(result).to_have_text(failed.json()["detail"])
@@ -121,6 +134,44 @@ def verify(browser, root):
             unchanged = submit(page, "/settings", "Save settings")
             assert unchanged.ok and "webdav_password" not in unchanged.request.post_data_json
             save_password.assert_called_once()
+
+            # A literal folder ending in /s/library resembles a short share URL.
+            address.fill(AMBIGUOUS)
+            expect(mode).to_have_text("Share link")
+            expect(username).to_be_hidden()
+            page.get_by_role("button", name="Use WebDAV account").click()
+            expect(username).to_be_focused()
+            expect(username).to_have_value("")
+            for invalid in ("", "anonymous"):
+                username.fill(invalid)
+                page.get_by_role("button", name="Test connection").click()
+                expect(result).to_contain_text("Enter your WebDAV username")
+                expect(result).to_have_attribute("data-state", "error")
+            username.fill(" research ")
+            password.fill(PASSWORD)
+            direct = submit(page, endpoint, "Test connection")
+            assert direct.ok and direct.json()["mode"] == "account"
+            assert direct.request.post_data_json["webdav_username"] == "research"
+            probe.assert_called_with(AMBIGUOUS, "research", PASSWORD)
+            direct_save = submit(page, "/settings", "Save settings")
+            assert direct_save.ok and direct_save.json()["webdav_username"] == "research"
+            assert save_password.call_args.args[1:] == (f"research@{AMBIGUOUS}", PASSWORD)
+            page.reload()
+            expect(mode).to_have_text("WebDAV account")
+            expect(username).to_be_visible()
+            expect(username).to_have_value("research")
+            expect(password).to_have_attribute("placeholder", "Saved on this PC")
+            page.get_by_role("button", name="Use share link").click()
+            expect(mode).to_have_text("Share link")
+            expect(username).to_be_disabled()
+            expect(password).to_have_attribute("placeholder", "")
+            password.fill("share fixture")
+            shared = submit(page, endpoint, "Test connection")
+            assert shared.ok and shared.json()["mode"] == "share"
+            assert shared.request.post_data_json["webdav_username"] == ""
+            probe.assert_called_with(AMBIGUOUS, "anonymous", "share fixture")
+            toggle.click()
+            expect(username).to_have_value("research")
 
 
 def main():

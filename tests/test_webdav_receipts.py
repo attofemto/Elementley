@@ -8,7 +8,7 @@ from pypdf import PdfWriter
 
 from paper_library.api import create_app
 from test_sync import DavFolder
-from verify_windows_nextcloud_hosts import capture, compare_converged, prepare_home
+from verify_windows_webdav_hosts import capture, compare_converged, prepare_home
 
 
 def test_receipts_check_files_and_reject_duplicate_windows_hosts(tmp_path, monkeypatch):
@@ -16,7 +16,7 @@ def test_receipts_check_files_and_reject_duplicate_windows_hosts(tmp_path, monke
     prepare_home(root, "unit-fixture", "workstation", "workstation")
     with pytest.raises(ValueError, match="empty test home"):
         prepare_home(root, "different-fixture", "laptop", "laptop")
-    monkeypatch.setattr("verify_windows_nextcloud_hosts.windows_identity", lambda _: {
+    monkeypatch.setattr("verify_windows_webdav_hosts.windows_identity", lambda _: {
         "system": "Windows", "release": "synthetic", "installation": "installed-a", "hardware": "machine-a",
     })
     app = create_app(root, run_worker=False)

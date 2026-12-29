@@ -29,8 +29,9 @@ from installer import elementley_msi as msi
 from installer.build_msi import build_winexe
 
 
-# This release contains all five historical Windows baselines and their checksums.
+# This release contains the Windows baselines below and their checksums.
 BASELINE_COMMIT = "d283042d2de5b878666753de26192681dac6563d"
+BASELINES = ("0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5")
 
 
 def baseline_package(folder, version):
@@ -208,7 +209,7 @@ def verify(folder, baseline):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", choices=("0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"), default="0.1.4")
+    parser.add_argument("--baseline", choices=BASELINES, default=BASELINES[-1])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="elementley-msi-lifecycle-") as work:
         verify(Path(work).resolve(), args.baseline)

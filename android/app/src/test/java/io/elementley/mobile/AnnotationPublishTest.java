@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Credentials;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -32,7 +33,7 @@ public class AnnotationPublishTest {
     private static final String PAPER = "cccccccccccccccccccccccccccccccc";
     private static final String ATTACHMENT = "dddddddddddddddddddddddddddddddd";
     private static final String PDF = PAPER + ATTACHMENT;
-    private static final String ROOT = "/public.php/dav/files/demo/";
+    private String root = "/public.php/dav/files/demo/";
     private static final String SEQ = "00000000000000000001-";
     private final MockWebServer server = new MockWebServer();
     @Rule public TemporaryFolder temp = new TemporaryFolder();
@@ -75,8 +76,8 @@ public class AnnotationPublishTest {
         server.shutdown();
     }
 
-    private static String entry(String path, boolean folder) {
-        return "<d:response><d:href>" + ROOT + path + "</d:href><d:propstat><d:prop><d:resourcetype>"
+    private String entry(String path, boolean folder) {
+        return "<d:response><d:href>" + root + path + "</d:href><d:propstat><d:prop><d:resourcetype>"
                 + (folder ? "<d:collection/>" : "") + "</d:resourcetype></d:prop>"
                 + "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
     }
@@ -118,7 +119,7 @@ public class AnnotationPublishTest {
         assertNotNull(actual);
         assertEquals("wifi", actual.getHeader("Bound"));
         assertEquals(method, actual.getMethod());
-        if (path != null) assertEquals(ROOT + path, actual.getPath());
+        if (path != null) assertEquals(root + path, actual.getPath());
         return actual;
     }
 
@@ -136,12 +137,12 @@ public class AnnotationPublishTest {
         RecordedRequest put = request("PUT", null);
         assertEquals("*", put.getHeader("If-None-Match"));
         assertArrayEquals(pending.bytes, put.getBody().readByteArray());
-        String stage = put.getPath().substring(ROOT.length());
+        String stage = put.getPath().substring(root.length());
         assertTrue(stage.matches("staging/[a-f0-9]{32}"));
         request("GET", stage);
         RecordedRequest move = request("MOVE", stage);
         assertEquals("F", move.getHeader("Overwrite"));
-        assertEquals("http://127.0.0.1:" + server.getPort() + ROOT + target, move.getHeader("Destination"));
+        assertEquals("http://127.0.0.1:" + server.getPort() + root + target, move.getHeader("Destination"));
         request("GET", target);
         assertEquals(1, AnnotationOutbox.pending(directory).size());
 
@@ -156,6 +157,28 @@ public class AnnotationPublishTest {
         assertEquals(1, wifi.refresh(directory, null).papers.get(0).main.annotations.size());
         assertTrue(AnnotationOutbox.pending(directory).isEmpty());
         assertEquals(1, Dav.cached(directory).papers.get(0).main.annotations.size());
+    }
+
+    @Test public void directAccountKeepsBasicAuthAndFolderDuringAnnotationPublication() throws Exception {
+        root = "/dav/team/Elementley/";
+        String folder = "http://127.0.0.1:" + server.getPort() + root;
+        Dav account = new Dav(folder, "reader", "test").withClient(new OkHttpClient());
+        staged();
+        bytes();
+        reply(201);
+        bytes();
+        account.publish(pending.bytes);
+        for (String method : Arrays.asList("GET", "PROPFIND", "PROPFIND", "HEAD", "MKCOL", "PUT", "GET", "MOVE", "GET")) {
+            RecordedRequest actual = server.takeRequest(1, TimeUnit.SECONDS);
+            assertNotNull(actual);
+            assertEquals(method, actual.getMethod());
+            assertTrue(actual.getPath().startsWith(root));
+            assertEquals(Credentials.basic("reader", "test"), actual.getHeader("Authorization"));
+            if (method.equals("MOVE")) {
+                assertEquals(folder + target, actual.getHeader("Destination"));
+                assertEquals("F", actual.getHeader("Overwrite"));
+            }
+        }
     }
 
     @Test public void mismatchedDestinationAndDamagedStageNeverReplaceAnotherRecord() throws Exception {

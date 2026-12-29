@@ -21,7 +21,7 @@ from paper_library.store import Store, new_id, operation
 from paper_library.sync import SyncError, synchronize, webdav_connection
 
 
-_URL = "https://nextcloud.test/dav/library"
+_URL = "https://dav.example.test/dav/library"
 _LIBRARY = "73" * 16
 
 
@@ -37,7 +37,7 @@ def test_public_share_uses_the_dav_endpoint_and_share_authentication(tmp_path):
         assert method.headers["X-Requested-With"] == "XMLHttpRequest"
         return cloud.request(method)
 
-    url = "https://nextcloud.test/cloud/index.php/s/shareToken"
+    url = "https://dav.example.test/cloud/index.php/s/shareToken"
     store = Store(tmp_path / "share-client")
     try:
         result = synchronize(store, url, "", "share-password", transport=httpx.MockTransport(request))
@@ -46,9 +46,9 @@ def test_public_share_uses_the_dav_endpoint_and_share_authentication(tmp_path):
     finally:
         store.db.close()
 
-    short_url = "https://nextcloud.test/s/shareToken/"
-    assert webdav_connection(short_url, "") == ("https://nextcloud.test/public.php/dav/files/shareToken", "anonymous")
-    private = "https://nextcloud.test/remote.php/dav/files/user/s/library"
+    short_url = "https://dav.example.test/s/shareToken/"
+    assert webdav_connection(short_url, "") == ("https://dav.example.test/public.php/dav/files/shareToken", "anonymous")
+    private = "https://dav.example.test/remote.php/dav/files/user/s/library"
     assert webdav_connection(private, "user") == (private, "user")
 
 

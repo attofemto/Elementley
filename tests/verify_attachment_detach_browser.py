@@ -69,7 +69,7 @@ def verify(browser, root):
     ):
         for client in (left, right):
             client.patch(f"{API}/settings", json={
-                "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+                "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
             }).raise_for_status()
         article = import_paper(left, main)
         article_url = f"{API}/articles/{article['id']}"

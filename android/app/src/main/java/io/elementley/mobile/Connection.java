@@ -20,6 +20,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Connection {
+    // Keep the original private alias so upgrades can decrypt existing sign-ins.
     private static final String KEY = "elementley-nextcloud";
     private static final String STORE = "AndroidKeyStore";
     private static final String AES = "AES/GCM/NoPadding";
@@ -48,7 +49,7 @@ final class Connection {
     }
 
     void save(String url, String username, String password, String library) throws Exception {
-        byte[] bytes = new JSONObject().put("url", url).put("username", username)
+        byte[] bytes = new JSONObject().put("endpointVersion", 2).put("url", url).put("username", username)
                 .put("password", password).put("library", library).toString().getBytes(UTF_8);
         Cipher cipher = Cipher.getInstance(AES);
         cipher.init(Cipher.ENCRYPT_MODE, key());
@@ -72,7 +73,7 @@ final class Connection {
         cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Arrays.copyOf(encrypted, 12)));
         JSONObject config = new JSONObject(new String(cipher.doFinal(encrypted, 12, encrypted.length - 12), UTF_8));
         libraryId = config.optString("library", "");
-        return new Dav(config.getString("url"), config.getString("username"), config.getString("password"));
+        return Dav.saved(config);
     }
 
     void clear() throws Exception {

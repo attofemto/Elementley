@@ -1,6 +1,6 @@
 # Elementley rehearsal on three Windows PCs
 
-Use the same archive on a workstation, a laptop, and a third Windows PC. Compare each archive's SHA-256 with the package checksum. Have two empty, dedicated writable Nextcloud shares ready, one for each reconnect order. All edits below use the included synthetic PDFs and disposable library homes.
+Use the same archive on a workstation, a laptop, and a third Windows PC. Compare each archive's SHA-256 with the package checksum. Have two empty, dedicated writable WebDAV folders ready, one for each reconnect order. All edits below use the included synthetic PDFs and disposable library homes.
 
 ## Create the archive once
 
@@ -29,7 +29,7 @@ $launcher = Join-Path $install 'Elementley.exe'
 foreach ($file in @($python, $launcher)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file $file" }
 }
-$verify = 'tests\verify_windows_nextcloud_hosts.py'
+$verify = 'tests\verify_windows_webdav_hosts.py'
 ```
 
 Use one shared rehearsal UUID for three PCs and a different UUID for the other reconnect order. Set the role independently on each PC. Use `workstation` and `laptop` as the first editor in the two runs. Give each run and role an empty library home.
@@ -50,7 +50,7 @@ Wait for the empty library to open before capturing the initial receipt.
 & $python -I -B $verify capture $env:PAPER_LIBRARY_HOME empty "$first-$role-empty.json"
 ```
 
-If port 8765 is already in use by Elementley, close that backend before launching a rehearsal home. After identifying the empty library, enter the disposable WebDAV share and password directly in **Settings** when that PC is ready for its initial sync.
+If port 8765 is already in use by Elementley, close that backend before launching a rehearsal home. After identifying the empty library, enter the test WebDAV folder URL and its credentials in **Settings → WebDAV sync** when that PC is ready for its initial sync.
 
 ## Seed, edit offline, and reconnect
 

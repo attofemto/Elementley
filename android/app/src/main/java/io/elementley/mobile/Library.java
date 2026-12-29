@@ -111,7 +111,7 @@ public final class Library extends Application {
     private static String describe(Exception problem) {
         if (problem instanceof UnknownHostException || problem instanceof java.net.SocketException
                 || problem instanceof java.net.SocketTimeoutException) {
-            return "Cannot reach Nextcloud. Check your connection or open a saved PDF in Offline.";
+            return "Cannot reach the WebDAV server. Check your connection or open a saved PDF in Offline.";
         }
         if (problem instanceof GeneralSecurityException) return "Could not unlock this connection. Sign in again.";
         if (problem instanceof IOException && problem.getMessage() != null) return problem.getMessage();
@@ -175,7 +175,7 @@ public final class Library extends Application {
         paused(false);
         error = null;
         total = completed = 0;
-        loadMessage = url == null ? "Checking Nextcloud…" : "Connecting to Nextcloud…";
+        loadMessage = url == null ? "Checking the sync folder…" : "Connecting to WebDAV…";
         Load task = new Load();
         load = task;
         if (screen != null) screen.showProgress();
@@ -433,7 +433,7 @@ public final class Library extends Application {
             uploading = false;
             boolean synced = problem == null && pending == 0;
             syncError = problem == null || pending == 0 ? null : describe(problem);
-            if (synced && viewer != null) viewer.hint("Annotations synced to Nextcloud");
+            if (synced && viewer != null) viewer.hint("Annotations synced");
             finished.accept(problem != null);
             notifyChanges();
         });

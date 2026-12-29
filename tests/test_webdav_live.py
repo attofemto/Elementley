@@ -1,7 +1,7 @@
-"""Opt-in integration tests against a local, disposable Nextcloud instance.
+"""Opt-in integration tests against a local, disposable WebDAV server.
 
-Set ELEMENTLEY_NEXTCLOUD_TEST_URL to its authenticated WebDAV user root and
-provide ELEMENTLEY_NEXTCLOUD_TEST_USER and ELEMENTLEY_NEXTCLOUD_TEST_PASSWORD.
+Set ELEMENTLEY_WEBDAV_TEST_URL to an existing, writable WebDAV folder and
+provide ELEMENTLEY_WEBDAV_TEST_USER and ELEMENTLEY_WEBDAV_TEST_PASSWORD.
 Each test creates and removes its own uniquely named remote folder.
 The Settings test requires Windows and HTTPS. A disposable CA can be supplied
 through SSL_CERT_FILE for this process.
@@ -31,19 +31,19 @@ from verify_latex_collection import collection_bibliography
 
 
 @pytest.fixture
-def nextcloud():
-    root = os.environ.get("ELEMENTLEY_NEXTCLOUD_TEST_URL")
-    username = os.environ.get("ELEMENTLEY_NEXTCLOUD_TEST_USER")
-    password = os.environ.get("ELEMENTLEY_NEXTCLOUD_TEST_PASSWORD")
+def webdav():
+    root = os.environ.get("ELEMENTLEY_WEBDAV_TEST_URL")
+    username = os.environ.get("ELEMENTLEY_WEBDAV_TEST_USER")
+    password = os.environ.get("ELEMENTLEY_WEBDAV_TEST_PASSWORD")
     if not (root and username and password):
-        pytest.skip("Disposable Nextcloud credentials are not configured")
+        pytest.skip("Disposable WebDAV credentials are not configured")
     url = urlsplit(root)
     if (
         url.scheme not in {"http", "https"} or url.hostname not in {"localhost", "127.0.0.1", "::1"}
         or url.username or url.password or url.query or url.fragment
-        or "/remote.php/dav/files/" not in url.path
+        or not url.path.strip("/") or any(part in (".", "..") for part in url.path.split("/"))
     ):
-        pytest.fail("Use a loopback Nextcloud WebDAV user root for the live tests")
+        pytest.fail("Use a dedicated loopback WebDAV folder for the live tests")
     name = quote(f"Elementley live test {uuid4().hex}")
     folder = f"{root.rstrip('/')}/{name}"
     with httpx.Client(auth=(username, password), timeout=30, follow_redirects=False) as client:
@@ -53,7 +53,7 @@ def nextcloud():
             yield folder, username, password
         finally:
             deleted = client.delete(folder)
-            assert deleted.status_code in {204, 404}, "The disposable Nextcloud folder could not be removed"
+            assert deleted.status_code in {204, 404}, "The disposable WebDAV folder could not be removed"
 
 
 def source_pdf(path, *, title="Synthetic waveplate calibration"):
@@ -98,7 +98,7 @@ def assert_physical_annotations(path, *, highlights=(), notes=()):
 
 
 @pytest.mark.parametrize("order", [(0, 1, 0), (1, 0, 1)])
-def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_path, order, monkeypatch):
+def test_webdav_offline_edits_merge_and_fresh_device_reopens(webdav, tmp_path, order, monkeypatch):
     source = tmp_path / "source.pdf"
     source_pdf(source)
     with ExitStack() as stack:
@@ -111,8 +111,8 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
         laptop_view = a.set_collection(None, "Laptop papers", collection)["id"]
         imported = a.import_pdf(source, source.name, collection)
         article, attachment = imported["id"], imported["attachment"]
-        assert exchange(a, nextcloud)["uploaded"] > 0
-        assert exchange(b, nextcloud)["downloaded"] > 0
+        assert exchange(a, webdav)["uploaded"] > 0
+        assert exchange(b, webdav)["downloaded"] > 0
 
         # Both libraries edit local copies before any new WebDAV exchange.
         a.patch_article(article, {"title": "Workstation title", "publication": "Fixture journal"})
@@ -125,7 +125,7 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
         assert_physical_annotations(b.projected_path(attachment), highlights={"Laptop highlight"})
 
         for index in order:
-            assert exchange(devices[index], nextcloud)["status"] == "ok"
+            assert exchange(devices[index], webdav)["status"] == "ok"
 
         expected = {"Workstation highlight", "Laptop highlight"}
         for library in (a, b):
@@ -139,9 +139,9 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
             assert_physical_annotations(library.projected_path(attachment), highlights=expected)
 
         a.patch_article(article, {"title": "Resolved waveplate calibration"})
-        assert exchange(a, nextcloud)["uploaded"] == 1
+        assert exchange(a, webdav)["uploaded"] == 1
         for library in (b, fresh):
-            assert exchange(library, nextcloud)["downloaded"] > 0
+            assert exchange(library, webdav)["downloaded"] > 0
         for library in devices:
             paper = library.article(article)
             assert paper["title"] == "Resolved waveplate calibration"
@@ -152,7 +152,7 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
             exports = list((library.store.root / "BibTeX").glob("*.bib"))
             assert len(exports) == 3
             assert all("Resolved waveplate calibration" in export.read_text(encoding="utf-8") for export in exports)
-            assert exchange(library, nextcloud)["downloaded"] == 0
+            assert exchange(library, webdav)["downloaded"] == 0
 
         def disconnected(transport, request):
             raise httpx.ConnectError("The fresh device is offline", request=request)
@@ -160,8 +160,8 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
         note = "Fresh device note written offline"
         with monkeypatch.context() as offline:
             offline.setattr(httpx.HTTPTransport, "handle_request", disconnected)
-            with pytest.raises(SyncError, match="Could not finish the Nextcloud exchange"):
-                exchange(fresh, nextcloud)
+            with pytest.raises(SyncError, match="Could not finish WebDAV sync"):
+                exchange(fresh, webdav)
             pdf_path = fresh.projected_path(attachment)
             assert_physical_annotations(pdf_path, highlights=expected)
             revision = fresh.attachment_state(attachment)[3]
@@ -169,19 +169,19 @@ def test_nextcloud_offline_edits_merge_and_fresh_device_reopens(nextcloud, tmp_p
                 "page": 0, "type": "note", "rect": [45, 170, 65, 194], "text": note,
             }, revision)
             assert_physical_annotations(pdf_path, highlights=expected, notes={note})
-            with pytest.raises(SyncError, match="Could not finish the Nextcloud exchange"):
-                exchange(fresh, nextcloud)
+            with pytest.raises(SyncError, match="Could not finish WebDAV sync"):
+                exchange(fresh, webdav)
 
-        assert exchange(fresh, nextcloud)["uploaded"] == 1
+        assert exchange(fresh, webdav)["uploaded"] == 1
         for library in (a, b):
-            assert exchange(library, nextcloud)["downloaded"] == 1
+            assert exchange(library, webdav)["downloaded"] == 1
             assert_physical_annotations(library.projected_path(attachment), highlights=expected, notes={note})
-            assert exchange(library, nextcloud)["downloaded"] == 0
+            assert exchange(library, webdav)["downloaded"] == 0
 
 
 @pytest.mark.parametrize("order", [(0, 1, 0), (1, 0, 1)])
 @pytest.mark.parametrize("keep_edit", [True, False])
-def test_nextcloud_keeps_annotation_edit_and_delete_until_resolved(nextcloud, tmp_path, order, keep_edit):
+def test_webdav_keeps_annotation_edit_and_delete_until_resolved(webdav, tmp_path, order, keep_edit):
     source = tmp_path / "source.pdf"
     source_pdf(source)
     headers = {"X-Paper-Library": "1"}
@@ -203,15 +203,15 @@ def test_nextcloud_keeps_annotation_edit_and_delete_until_resolved(nextcloud, tm
         annotation = added.raise_for_status().json()["id"]
         version = added.json()["revision"]
         annotation_url = f"{notes_url}/{annotation}"
-        assert exchange(devices[0], nextcloud)["uploaded"] == 2
-        assert exchange(devices[1], nextcloud)["downloaded"] == 2
+        assert exchange(devices[0], webdav)["uploaded"] == 2
+        assert exchange(devices[1], webdav)["downloaded"] == 2
 
         a.patch(annotation_url, headers=headers, json=dict(note, text=edited, revision=version)).raise_for_status()
         b.delete(annotation_url, headers=headers, params={"revision": version}).raise_for_status()
         assert_physical_annotations(devices[0].projected_path(attachment), notes=[edited])
         assert_physical_annotations(devices[1].projected_path(attachment))
         for index in order:
-            assert exchange(devices[index], nextcloud)["status"] == "ok"
+            assert exchange(devices[index], webdav)["status"] == "ok"
 
         for client, library in zip((a, b), devices):
             status = client.get("/api/v1/status").raise_for_status().json()
@@ -240,20 +240,20 @@ def test_nextcloud_keeps_annotation_edit_and_delete_until_resolved(nextcloud, tm
             "value": changed if keep_edit else None, "versions": [variant["commit"] for variant in variants],
         })
         assert not resolved.raise_for_status().json()["conflicts"]
-        assert exchange(devices[0], nextcloud)["uploaded"] == 1
-        assert exchange(devices[1], nextcloud)["downloaded"] == 1
-        assert exchange(devices[2], nextcloud)["downloaded"] == 5
+        assert exchange(devices[0], webdav)["uploaded"] == 1
+        assert exchange(devices[1], webdav)["downloaded"] == 1
+        assert exchange(devices[2], webdav)["downloaded"] == 5
         expected = [edited] if keep_edit else []
         for client, library in zip((a, b, fresh), devices):
             assert not client.get("/api/v1/status").raise_for_status().json()["conflicts"]
             assert_physical_annotations(library.projected_path(attachment), notes=expected)
             assert [row["text"] for row in client.get(notes_url).raise_for_status().json()["annotations"]] == expected
-            repeat = exchange(library, nextcloud)
+            repeat = exchange(library, webdav)
             assert repeat["downloaded"] == repeat["uploaded"] == 0
 
 
 @pytest.mark.parametrize("order", [(0, 1, 0), (1, 0, 1)])
-def test_nextcloud_preserves_competing_pdf_revisions(nextcloud, tmp_path, order):
+def test_webdav_preserves_competing_pdf_revisions(webdav, tmp_path, order):
     original = tmp_path / "original.pdf"
     revised = [tmp_path / "revision-a.pdf", tmp_path / "revision-b.pdf"]
     source_pdf(original)
@@ -273,8 +273,8 @@ def test_nextcloud_preserves_competing_pdf_revisions(nextcloud, tmp_path, order)
         document = f"/api/v1/attachments/{attachment}"
         base = devices[0].attachment_state(attachment)[0]["base"]
         add_highlight(devices[0], attachment, "Agreed highlight", 100)
-        assert exchange(devices[0], nextcloud)["uploaded"] == 2
-        assert exchange(devices[1], nextcloud)["downloaded"] == 2
+        assert exchange(devices[0], webdav)["uploaded"] == 2
+        assert exchange(devices[1], webdav)["downloaded"] == 2
 
         alternates = {}
         for index, path in enumerate(revised):
@@ -290,7 +290,7 @@ def test_nextcloud_preserves_competing_pdf_revisions(nextcloud, tmp_path, order)
         assert len(alternates) == 2
 
         for index in order:
-            assert exchange(devices[index], nextcloud)["status"] == "ok"
+            assert exchange(devices[index], webdav)["status"] == "ok"
         for client, library in zip(clients[:2], devices[:2]):
             status = client.get("/api/v1/status").raise_for_status().json()
             conflict, = [item for item in status["conflicts"] if item["entity"] == "attachment"
@@ -307,9 +307,9 @@ def test_nextcloud_preserves_competing_pdf_revisions(nextcloud, tmp_path, order)
             "versions": [variant["commit"] for variant in conflict["variants"]],
         })
         assert not resolved.raise_for_status().json()["conflicts"]
-        assert exchange(devices[0], nextcloud)["uploaded"] == 1
-        assert exchange(devices[1], nextcloud)["downloaded"] == 1
-        assert exchange(devices[2], nextcloud)["downloaded"] == 7
+        assert exchange(devices[0], webdav)["uploaded"] == 1
+        assert exchange(devices[1], webdav)["downloaded"] == 1
+        assert exchange(devices[2], webdav)["downloaded"] == 7
         for client, library in zip(clients, devices):
             annotation = client.get(f"{document}/annotations").raise_for_status().json()
             assert not annotation["readonly"]
@@ -317,12 +317,12 @@ def test_nextcloud_preserves_competing_pdf_revisions(nextcloud, tmp_path, order)
             for digest, (content, label) in alternates.items():
                 assert client.get(f"{document}/revisions/{digest}/pdf").raise_for_status().content == content
                 assert [note["text"] for note in library.annotations(attachment, digest)] == [label]
-            repeat = exchange(library, nextcloud)
+            repeat = exchange(library, webdav)
             assert repeat["downloaded"] == repeat["uploaded"] == 0
 
 
 @pytest.mark.parametrize("order", [(0, 1, 0), (1, 0, 1)])
-def test_nextcloud_preserves_original_with_a_concurrent_pdf_annotation(nextcloud, tmp_path, order):
+def test_webdav_preserves_original_with_a_concurrent_pdf_annotation(webdav, tmp_path, order):
     original = tmp_path / "original.pdf"
     replacement = tmp_path / "replacement.pdf"
     source_pdf(original)
@@ -341,13 +341,13 @@ def test_nextcloud_preserves_original_with_a_concurrent_pdf_annotation(nextcloud
             stack.callback(library.store.db.close)
         client = stack.enter_context(TestClient(app))
         attachment = a.import_pdf(original, original.name)["attachment"]
-        assert exchange(a, nextcloud)["uploaded"] == 1
-        assert exchange(b, nextcloud)["downloaded"] == 1
+        assert exchange(a, webdav)["uploaded"] == 1
+        assert exchange(b, webdav)["downloaded"] == 1
 
         assert a.replace_attachment(attachment, replacement, base)["base"] == alternate
         add_highlight(b, attachment, label, 110)
         for index in order:
-            assert exchange(devices[index], nextcloud)["status"] == "ok"
+            assert exchange(devices[index], webdav)["status"] == "ok"
 
         for editor in (a, b):
             paper, _, _, _, readonly = editor.attachment_state(attachment)
@@ -361,20 +361,20 @@ def test_nextcloud_preserves_original_with_a_concurrent_pdf_annotation(nextcloud
             "versions": [variant["commit"] for variant in conflict],
         }).raise_for_status().json()
         assert not resolved["conflicts"]
-        assert exchange(a, nextcloud)["uploaded"] == 1
-        assert exchange(b, nextcloud)["downloaded"] == 1
-        assert exchange(fresh, nextcloud)["downloaded"] == 4
+        assert exchange(a, webdav)["uploaded"] == 1
+        assert exchange(b, webdav)["downloaded"] == 1
+        assert exchange(fresh, webdav)["downloaded"] == 4
         for editor in devices:
             assert editor.attachment_state(attachment)[0]["base"] == chosen
             assert [note["text"] for note in editor.annotations(attachment, base)] == [label]
             assert editor.store.blob(alternate).read_bytes() == replacement.read_bytes()
             assert_physical_annotations(editor.projected_path(attachment), highlights=[label] if chosen == base else [])
-            repeated = exchange(editor, nextcloud)
+            repeated = exchange(editor, webdav)
             assert repeated["uploaded"] == repeated["downloaded"] == 0
 
 
 class InterruptCommitMove(httpx.BaseTransport):
-    """Inject one client-side interruption while all other requests go to Nextcloud."""
+    """Inject one client-side interruption while all other requests go to the server."""
 
     def __init__(self, *, after_publish):
         self.transport = httpx.HTTPTransport()
@@ -400,8 +400,8 @@ class InterruptCommitMove(httpx.BaseTransport):
         self.transport.close()
 
 
-def test_nextcloud_move_never_overwrites_and_publish_can_recover(nextcloud, tmp_path):
-    url, username, password = nextcloud
+def test_webdav_move_never_overwrites_and_publish_can_recover(webdav, tmp_path):
+    url, username, password = webdav
     source = tmp_path / "source.pdf"
     source_pdf(source)
     with ExitStack() as stack:
@@ -412,17 +412,17 @@ def test_nextcloud_move_never_overwrites_and_publish_can_recover(nextcloud, tmp_
         imported = a.import_pdf(source, source.name)
         before = InterruptCommitMove(after_publish=False)
         with pytest.raises(SyncError):
-            exchange(a, nextcloud, transport=before)
+            exchange(a, webdav, transport=before)
         assert before.interrupted
-        assert exchange(b, nextcloud)["downloaded"] == 0
+        assert exchange(b, webdav)["downloaded"] == 0
         assert a.article(imported["id"])["title"] == "Synthetic waveplate calibration"
 
         after = InterruptCommitMove(after_publish=True)
-        result = exchange(a, nextcloud, transport=after)
+        result = exchange(a, webdav, transport=after)
         assert after.interrupted
         assert result["published"] == [imported["commit"]]
-        assert exchange(a, nextcloud, verify_commits=[imported["commit"]])["published"] == [imported["commit"]]
-        assert exchange(b, nextcloud)["downloaded"] == 1
+        assert exchange(a, webdav, verify_commits=[imported["commit"]])["published"] == [imported["commit"]]
+        assert exchange(b, webdav)["downloaded"] == 1
         assert b.projected_path(imported["attachment"]).read_bytes() == source.read_bytes()
 
         with httpx.Client(auth=(username, password), timeout=30, follow_redirects=False) as client:
@@ -434,12 +434,12 @@ def test_nextcloud_move_never_overwrites_and_publish_can_recover(nextcloud, tmp_
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Uses Windows Credential Manager")
-def test_nextcloud_settings_uses_windows_keyring_over_https(nextcloud, tmp_path):
+def test_webdav_settings_uses_windows_keyring_over_https(webdav, tmp_path):
     from keyring.backends.Windows import WinVaultKeyring
 
-    url, username, password = nextcloud
+    url, username, password = webdav
     if urlsplit(url).scheme != "https":
-        pytest.skip("Configure a trusted HTTPS Nextcloud test URL")
+        pytest.skip("Configure a trusted HTTPS WebDAV test URL")
     assert isinstance(keyring.get_keyring(), WinVaultKeyring), "Windows Credential Manager was not selected"
 
     source = tmp_path / "source.pdf"
@@ -484,11 +484,11 @@ def test_nextcloud_settings_uses_windows_keyring_over_https(nextcloud, tmp_path)
 
         receiver = Library(tmp_path / "receiver")
         stack.callback(receiver.store.db.close)
-        assert exchange(receiver, nextcloud)["downloaded"] == 1
+        assert exchange(receiver, webdav)["downloaded"] == 1
         assert receiver.projected_path(uploaded.json()["attachment"]).read_bytes() == source.read_bytes()
 
 
-def test_nextcloud_repairs_a_known_pdf_while_reconnecting(nextcloud, tmp_path, monkeypatch):
+def test_webdav_repairs_a_known_pdf_while_reconnecting(webdav, tmp_path, monkeypatch):
     original = tmp_path / "source.pdf"
     source_pdf(original)
     receiver = tmp_path / "receiver"
@@ -497,11 +497,11 @@ def test_nextcloud_repairs_a_known_pdf_while_reconnecting(nextcloud, tmp_path, m
         imported = sender.import_pdf(original, original.name)
         attachment = imported["attachment"]
         add_highlight(sender, attachment, "Previously synced highlight", 100)
-        assert exchange(sender, nextcloud)["uploaded"] == 2
+        assert exchange(sender, webdav)["uploaded"] == 2
 
     library = Library(receiver)
     with closing(library.store.db):
-        assert exchange(library, nextcloud)["downloaded"] == 2
+        assert exchange(library, webdav)["downloaded"] == 2
         library.patch_article(imported["id"], {"publication": "Edited offline"})
         digest = hashlib.sha256(original.read_bytes()).hexdigest()
         blob = library.store.blob(digest)
@@ -509,7 +509,7 @@ def test_nextcloud_repairs_a_known_pdf_while_reconnecting(nextcloud, tmp_path, m
 
     app = create_app(receiver, run_worker=False)
     restored = app.state.library
-    url, username, password = nextcloud
+    url, username, password = webdav
     restored.store.set_settings({"webdav_url": url, "webdav_username": username})
     expected_account = f"{username}@{url}"
     monkeypatch.setattr(keyring, "get_password", lambda service, account: password if account == expected_account else None)
@@ -526,12 +526,12 @@ def test_nextcloud_repairs_a_known_pdf_while_reconnecting(nextcloud, tmp_path, m
         assert repeated["repaired"] == repeated["downloaded"] == repeated["uploaded"] == 0
 
 
-def test_nextcloud_restores_missing_remote_pdf_before_a_fresh_join(nextcloud, tmp_path):
+def test_webdav_restores_missing_remote_pdf_before_a_fresh_join(webdav, tmp_path):
     source = tmp_path / "source.pdf"
     source_pdf(source)
     original = source.read_bytes()
     digest = hashlib.sha256(original).hexdigest()
-    url, username, password = nextcloud
+    url, username, password = webdav
     detached = f"{url}/objects/{digest}.pdf"
 
     with ExitStack() as stack:
@@ -543,23 +543,23 @@ def test_nextcloud_restores_missing_remote_pdf_before_a_fresh_join(nextcloud, tm
         paper = editor.import_pdf(source, source.name)
         attachment = paper["attachment"]
         add_highlight(editor, attachment, "Previously synced highlight", 100)
-        assert exchange(editor, nextcloud)["uploaded"] == 2
+        assert exchange(editor, webdav)["uploaded"] == 2
         assert client.get(detached).raise_for_status().content == original
         assert client.delete(detached).status_code == 204
         assert client.get(detached).status_code == 404
 
         editor.patch_article(paper["id"], {"publication": "Edited offline"})
-        repaired = exchange(editor, nextcloud)
+        repaired = exchange(editor, webdav)
         assert repaired["status"] == "ok" and repaired["uploaded"] == 1 and repaired["repaired"] == 0
         assert client.get(detached).raise_for_status().content == original
-        assert exchange(fresh, nextcloud)["downloaded"] == 3
+        assert exchange(fresh, webdav)["downloaded"] == 3
         assert fresh.article(paper["id"])["publication"] == "Edited offline"
         assert fresh.store.blob(digest).read_bytes() == original
         assert_physical_annotations(fresh.projected_path(attachment), highlights={"Previously synced highlight"})
-        assert exchange(editor, nextcloud)["uploaded"] == exchange(fresh, nextcloud)["downloaded"] == 0
+        assert exchange(editor, webdav)["uploaded"] == exchange(fresh, webdav)["downloaded"] == 0
 
 
-def test_nextcloud_syncs_main_pdf_and_supplementary_files(nextcloud, tmp_path):
+def test_webdav_syncs_main_pdf_and_supplementary_files(webdav, tmp_path):
     source = tmp_path / "main.pdf"
     source_pdf(source)
     appendix = tmp_path / "appendix.pdf"
@@ -594,8 +594,8 @@ def test_nextcloud_syncs_main_pdf_and_supplementary_files(nextcloud, tmp_path):
         attachments = sender_http.get(article_url).json()["attachments"]
         appendix_id = next(item["id"] for item in attachments if item["name"] == appendix.name)
         add_highlight(sender, appendix_id, "Appendix highlight", 80)
-        assert exchange(sender, nextcloud)["status"] == "ok"
-        assert exchange(receiver, nextcloud)["downloaded"] > 0
+        assert exchange(sender, webdav)["status"] == "ok"
+        assert exchange(receiver, webdav)["downloaded"] > 0
 
         article = receiver_http.get(article_url).json()
         assert len(article["attachments"]) == 3
@@ -615,11 +615,11 @@ def test_nextcloud_syncs_main_pdf_and_supplementary_files(nextcloud, tmp_path):
         assert downloaded.headers["content-type"] == "application/octet-stream"
         assert downloaded.content == data
         assert receiver_http.get(f"{raw_url}/pdf").is_client_error
-        assert exchange(receiver, nextcloud)["downloaded"] == 0
+        assert exchange(receiver, webdav)["downloaded"] == 0
 
 
 @pytest.mark.parametrize("order", [(0, 1, 0), (1, 0, 1)])
-def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(nextcloud, tmp_path, order, monkeypatch):
+def test_webdav_restores_removed_branch_and_detached_pdf_with_offline_edits(webdav, tmp_path, order, monkeypatch):
     source = tmp_path / "synthetic-paper.pdf"
     source_pdf(source, title="Portable calibration fixture")
     original = source.read_bytes()
@@ -652,7 +652,7 @@ def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(n
         attachment_url = f"/api/v1/attachments/{attachment}"
         collection_url = f"/api/v1/collections/{branch}/removed"
         add_highlight(first, attachment, initial_mark, 80)
-        assert exchange(first, nextcloud)["uploaded"] == exchange(second, nextcloud)["downloaded"] == 5
+        assert exchange(first, webdav)["uploaded"] == exchange(second, webdav)["downloaded"] == 5
 
         a.put(collection_url, headers=headers, json={
             "removed": True, "expected_versions": version(first, "collection", branch, "removed"),
@@ -672,7 +672,7 @@ def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(n
         b.patch(article_url, headers=headers, json={"publication": "Updated fixture journal"}).raise_for_status()
 
         for index in order:
-            assert exchange(devices[index], nextcloud)["status"] == "ok"
+            assert exchange(devices[index], webdav)["status"] == "ok"
 
         expected = {
             ("collection", branch, "removed"): {collection_removed: True, collection_edited: False},
@@ -706,10 +706,10 @@ def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(n
                 "entity": entity, "key": key, "field": field, "value": value,
                 "versions": sorted(expected[(entity, key, field)]),
             }).raise_for_status()
-        assert exchange(first, nextcloud)["uploaded"] == exchange(second, nextcloud)["downloaded"] == 2
+        assert exchange(first, webdav)["uploaded"] == exchange(second, webdav)["downloaded"] == 2
         assert not fresh.store.commits() and fresh.store.library_id is None and not fresh.store.blob(base).exists()
         history = {commit["id"]: commit for commit in first.store.commits()}
-        assert exchange(fresh, nextcloud)["downloaded"] == len(history)
+        assert exchange(fresh, webdav)["downloaded"] == len(history)
         assert {commit["id"]: commit for commit in fresh.store.commits()} == history
         assert {digest for commit in history.values() for digest in fresh.store.object_refs(commit)} == {base}
         assert all(path.read_bytes() == contents for path, contents in frozen_exports.items())
@@ -745,9 +745,9 @@ def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(n
             add_highlight(fresh, attachment, restored_mark, 160)
             assert_physical_annotations(fresh.projected_path(attachment), highlights=[initial_mark, competing_mark, restored_mark])
 
-        assert exchange(fresh, nextcloud)["uploaded"] == 3
+        assert exchange(fresh, webdav)["uploaded"] == 3
         for library in (first, second):
-            assert exchange(library, nextcloud)["downloaded"] == 3
+            assert exchange(library, webdav)["downloaded"] == 3
         history = {commit["id"]: commit for commit in fresh.store.commits()}
         for client, library in zip(clients, devices):
             assert library.store.library_id == fresh.store.library_id
@@ -765,5 +765,5 @@ def test_nextcloud_restores_removed_branch_and_detached_pdf_with_offline_edits(n
             for key in (outer, branch, child):
                 export = collection_bibliography(library, key).read_bytes()
                 assert export == collection_bibliography(fresh, key).read_bytes() and b"Updated fixture journal" in export
-            retry = exchange(library, nextcloud)
+            retry = exchange(library, webdav)
             assert retry["uploaded"] == retry["downloaded"] == 0

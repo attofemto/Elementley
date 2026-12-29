@@ -62,7 +62,7 @@ public final class Dav {
 
     static final class TransientFailure extends IOException {
         TransientFailure(IOException cause) {
-            super("Nextcloud is temporarily unavailable. Verified changes are saved on this device.", cause);
+            super("The WebDAV server is temporarily unavailable. Verified changes are saved on this device.", cause);
         }
     }
 
@@ -90,6 +90,17 @@ public final class Dav {
     private Remote uploadSnapshot;
 
     public Dav(String url, String username, String password) throws IOException {
+        this(url, username, password, false);
+    }
+
+    static Dav saved(JSONObject config) throws IOException, JSONException {
+        // Earlier profiles treated every short /s/token URL as a share even if
+        // the user had filled in an account name. Keep their original route.
+        return new Dav(config.getString("url"), config.getString("username"), config.getString("password"),
+                config.optInt("endpointVersion", 1) == 1);
+    }
+
+    private Dav(String url, String username, String password, boolean legacyShares) throws IOException {
         client = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
                 .readTimeout(60, TimeUnit.SECONDS).build();
         canPublish = false;
@@ -98,12 +109,14 @@ public final class Dav {
                 || !parsed.username().isEmpty()
                 || !parsed.password().isEmpty() || parsed.query() != null || parsed.fragment() != null
                 || parsed.encodedPath().matches("/+")) {
-            throw new IOException("Enter an HTTPS Nextcloud folder or share link without embedded credentials.");
+            throw new IOException("Enter an HTTPS WebDAV folder URL or share link without embedded credentials.");
         }
         String path = parsed.encodedPath().replaceFirst("/+$", "");
         Matcher share = SHARE.matcher(path);
         if (!path.contains("/remote.php/")) {
-            if (!path.contains("/public.php/") && share.matches()) {
+            if (!path.contains("/public.php/") && share.matches()
+                    && (legacyShares || username.isEmpty() || username.equals("anonymous")
+                    || path.contains("/index.php/s/"))) {
                 path = share.group(1) + "/public.php/dav/files/" + share.group(2);
                 username = "anonymous";
             } else if (path.matches(".*/public[.]php/dav/files/[A-Za-z0-9_-]+(?:/.*)?")) {
@@ -151,12 +164,16 @@ public final class Dav {
 
     private IOException httpFailure(Response response) {
         int code = response.code();
-        if (code == 401 || code == 403) return new IOException("Check the Nextcloud credentials and folder permissions.");
+        if (code == 401) return new IOException("Check your WebDAV username and password or the share password.");
+        if (code == 403) return new IOException("Access denied. Check the sync folder permissions.");
         if (code == 404 && response.request().url().equals(url("library.json"))) {
             return new IOException("Choose the Elementley sync folder. Sync it from the desktop app first.");
         }
-        if (code >= 300 && code < 400) return new IOException("Enter the final Nextcloud URL without a redirect.");
-        return new IOException("Nextcloud could not complete the request (HTTP " + code + ").");
+        if (code >= 300 && code < 400) return new IOException("Enter the final WebDAV folder URL without a redirect.");
+        if (code == 405 || (code == 200 && "PROPFIND".equals(response.request().method()))) {
+            return new IOException("Check that the server supports WebDAV at this folder URL.");
+        }
+        return new IOException("The WebDAV request failed (HTTP " + code + ").");
     }
 
     // Cancel only the metadata reads for this session. A PDF or annotation upload
@@ -228,7 +245,7 @@ public final class Dav {
                 throw failure;
             }
             if (attempt == MAX_RETRIES || delay > 10000) throw new TransientFailure(failure);
-            if (notice != null) notice.accept("Retrying Nextcloud…  " + (attempt + 1) + " / " + MAX_RETRIES);
+            if (notice != null) notice.accept("Retrying connection…  " + (attempt + 1) + " / " + MAX_RETRIES);
             waitForRetry(delay);
         }
     }
@@ -241,7 +258,7 @@ public final class Dav {
             byte[] result = new byte[(int) length];
             for (int offset = 0; offset < length;) {
                 int count = source.read(result, offset, result.length - offset);
-                if (count < 0) throw new EOFException("Incomplete Nextcloud response.");
+                if (count < 0) throw new EOFException("Incomplete WebDAV response.");
                 offset += count;
             }
             return result;
@@ -442,7 +459,7 @@ public final class Dav {
 
     private Remote scan(Progress progress) throws IOException {
         Remote remote = new Remote();
-        if (progress != null) progress.stage("Scanning Nextcloud…");
+        if (progress != null) progress.stage("Scanning the sync folder…");
         List<String> actors = list("commits", true, progress);
         actors.removeIf(actor -> !IDENTIFIER.matcher(actor).matches());
         for (String actor : actors) {
@@ -494,21 +511,21 @@ public final class Dav {
         if (parents.length() == 0) throw new IOException("Missing annotation history.");
         for (int i = 0; i < parents.length(); i++) {
             if (!uploadSnapshot.ids.contains(parents.optString(i))) {
-                throw new IOException("Nextcloud is missing a change required by this annotation.");
+                throw new IOException("The server is missing a change required by this annotation.");
             }
         }
         String target = "commits/" + entry.path;
         Map<Long, String> sequences = uploadSnapshot.actors.get(entry.actor);
         if (sequences != null && sequences.containsKey(entry.seq)) {
             if (!entry.id.equals(sequences.get(entry.seq))) {
-                throw new IOException("Nextcloud has a conflicting change from this device.");
+                throw new IOException("The server has a conflicting change from this device.");
             }
             verifyBytes(target, raw);
             return;
         }
         long known = sequences == null ? 0 : sequences.size();
         if (entry.seq != known + 1 || (known > 0 && !sequences.containsKey(known))) {
-            throw new IOException("Nextcloud is missing an earlier annotation from this device.");
+            throw new IOException("The server is missing an earlier annotation from this device.");
         }
         String base = change.optJSONArray("ops").optJSONObject(0).optJSONObject("value").optString("base");
         // The desktop has already published the immutable PDF. Never transfer its bytes here.
@@ -518,7 +535,7 @@ public final class Dav {
                 if (response.code() == 405) {
                     // Someone created this device directory since the scan. Retry against a fresh listing.
                     uploadSnapshot = null;
-                    throw new IOException("The Nextcloud device folder changed. Retry annotation sync.");
+                    throw new IOException("The device folder on the server changed. Retry annotation sync.");
                 }
             }
             uploadSnapshot.actors.put(entry.actor, new HashMap<>());
@@ -528,7 +545,7 @@ public final class Dav {
     }
 
     private void verifyBytes(String path, byte[] expected) throws IOException {
-        if (!Arrays.equals(expected, get(path))) throw new IOException("Nextcloud annotation verification failed.");
+        if (!Arrays.equals(expected, get(path))) throw new IOException("Could not verify the annotation on the server.");
     }
 
     private void publishImmutable(String target, byte[] raw) throws IOException {
@@ -605,7 +622,7 @@ public final class Dav {
                 String path;
                 while ((path = reader.readLine()) != null) {
                     checkCancelled();
-                    if (!paths.contains(path)) throw new IOException("Nextcloud is missing a prior change. Retry refresh.");
+                    if (!paths.contains(path)) throw new IOException("The server is missing a prior change. Retry refresh.");
                 }
             }
         }

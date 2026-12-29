@@ -591,7 +591,7 @@ def test_watcher_recycles_only_after_remote_and_local_copies_are_verified(tmp_pa
 
     with closing(library.store.db), TestClient(app) as client:
         client.patch(API + "/settings", headers=WRITE, json={
-            "recycle_inbox": True, "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+            "recycle_inbox": True, "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
         }).raise_for_status()
         poll()
         poll()
@@ -669,7 +669,7 @@ def test_settings_accept_password_protected_share_links_without_a_username(tmp_p
     monkeypatch.setattr(api.keyring, "get_password", lambda service, account: secrets.get((service, account)))
     monkeypatch.setattr(api.keyring, "set_password", lambda service, account, password: secrets.update({(service, account): password}))
     with TestClient(create_app(tmp_path / "device", run_worker=False)) as client:
-        url = "https://nextcloud.test/cloud/index.php/s/shareToken"
+        url = "https://dav.example.test/cloud/index.php/s/shareToken"
         result = client.patch(API + "/settings", headers=WRITE, json={
             "webdav_url": url, "webdav_username": "", "webdav_password": "share-password",
         })

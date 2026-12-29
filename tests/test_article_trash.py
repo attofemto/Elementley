@@ -185,7 +185,7 @@ def test_trash_conflicts_with_an_offline_pdf_note(tmp_path, monkeypatch, trash_f
     ):
         for client in (a, b):
             client.patch(API + "/settings", headers=WRITE, json={
-                "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+                "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
             }).raise_for_status()
         imported = import_paper(a, "This shared fixture carries an offline annotation.")
         article, main = imported["id"], imported["attachment"]

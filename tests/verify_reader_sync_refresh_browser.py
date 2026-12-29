@@ -148,7 +148,7 @@ def verify(browser, root):
     ):
         for client in (left, right):
             client.patch(f"{API}/settings", json={
-                "webdav_url": "https://nextcloud.test/dav/library", "webdav_username": "fixture",
+                "webdav_url": "https://dav.example.test/dav/library", "webdav_username": "fixture",
             }).raise_for_status()
         verify_tab_reuse(browser, root, url, left, right)
         paper = import_paper(left, original)

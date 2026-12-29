@@ -58,7 +58,7 @@ public final class AnnotationSync extends JobService {
         Network active = manager.getActiveNetwork();
         NetworkCapabilities activeCaps = manager.getNetworkCapabilities(active);
         // The job can be matched against the physical Wi-Fi under a VPN. Keep private
-        // Nextcloud routes on the VPN, with the same Wi-Fi-only checks on every request.
+        // WebDAV routes on the VPN, with the same Wi-Fi-only checks on every request.
         Network network = activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 ? active : assigned;
         if (!eligible(manager, network)) {

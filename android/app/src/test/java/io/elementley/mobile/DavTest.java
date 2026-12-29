@@ -26,6 +26,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Credentials;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -346,5 +351,44 @@ public class DavTest {
                 "https://server.test/dav?secret=1", "https://server.test/", "https://server.test/dav#fragment")) {
             assertThrows(IOException.class, () -> new Dav(url, user, "test"));
         }
+    }
+
+    @Test public void ordinaryWebDavAccountLoadsCatalogAndOnlyRequestedPdf() throws Exception {
+        user = "researcher";
+        root = "/dav/Research%20papers/Elementley";
+        add(1, null, "A paper on WebDAV");
+        Dav direct = new Dav(origin + root + "/", user, "test");
+        assertEquals("A paper on WebDAV", direct.refresh(directory, null).papers.get(0).title);
+        assertEquals(1, metadataRequests.get());
+        assertEquals(0, objectRequests.get());
+        assertEquals(digest, Dav.sha256(direct.download(digest, directory)));
+        assertEquals(1, objectRequests.get());
+    }
+
+    @Test public void savedShortShareLinksKeepTheirRouteWhileNewAccountPathsAreLiteral() throws Exception {
+        JSONObject config = new JSONObject().put("url", origin + "/cloud/s/a-b_c")
+                .put("username", "reader").put("password", "test");
+        assertEquals(LIBRARY, Dav.saved(config).checkLibrary(directory));
+        assertEquals(LIBRARY, new Dav(config.getString("url"), "", "test").checkLibrary(directory));
+        assertEquals(LIBRARY, new Dav(origin + SHARE, "reader", "test").checkLibrary(directory));
+        user = "reader";
+        root = "/cloud/s/a-b_c";
+        assertEquals(LIBRARY, new Dav(origin + root, user, "test").checkLibrary(directory));
+        assertEquals(LIBRARY, Dav.saved(config.put("endpointVersion", 2)).checkLibrary(directory));
+    }
+
+    @Test public void httpsAccountRequestUsesTheSuppliedFolderAndUtf8Credentials() throws Exception {
+        String folder = "https://dav.example.org/libraries/Elementley/";
+        Dav direct = new Dav(folder, "reader", "Příliš");
+        // Inspect the HTTPS request before transport. No external lookup or test trust override.
+        OkHttpClient intercepted = new OkHttpClient.Builder().addInterceptor(chain -> {
+            assertEquals(folder + "library.json", chain.request().url().toString());
+            assertEquals(Credentials.basic("reader", "Příliš", UTF_8), chain.request().header("Authorization"));
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(ResponseBody.create(
+                            "{\"format\":1,\"library\":\"" + LIBRARY + "\"}", MediaType.parse("application/json")))
+                    .build();
+        }).build();
+        assertEquals(LIBRARY, direct.withClient(intercepted).checkLibrary(directory));
     }
 }

@@ -41,7 +41,7 @@ function removalChoice(item, value) {
 }
 
 const phases = {
-  connecting: "Connecting", scanning: "Scanning Nextcloud", checking_files: "Checking files",
+  connecting: "Connecting", scanning: "Scanning sync folder", checking_files: "Checking files",
   downloading: "Downloading changes", ingesting: "Applying changes", uploading: "Uploading changes",
   verifying: "Verifying uploads", refreshing: "Updating library",
   complete: "Sync complete", waiting: "Waiting for dependencies", error: "Sync issue", interrupted: "Sync interrupted",
@@ -95,7 +95,7 @@ export function renderSyncButton(status, button) {
   button.style.setProperty("--sync-percent", live?.total ? `${100 * live.done / live.total}%` : "0%");
   button.title = live
     ? `${live.title} · ${duration(p.elapsed_seconds)} elapsed\n${count(p.downloaded)} changes downloaded · ${count(p.ingested)} applied · ${count(p.uploaded)} uploaded\n${live.activity}\nOpen Activity for details`
-    : status.error || status.last_sync || "Synchronize with Nextcloud";
+    : status.error || status.last_sync || "Sync via WebDAV";
   byId("sync-label").textContent = live?.stalled ? `No progress · ${duration(p.idle_seconds)}` : live?.label || label;
 }
 
@@ -140,7 +140,7 @@ export function renderActivity(status, target, refresh, openImportedPdf) {
   });
   const warnings = status.warnings || [];
   target.innerHTML = `${heading("Activity", '<button class="button secondary" type="button" data-refresh>Refresh</button>')}
-    <div class="settings-grid"><section class="panel"><h2>Nextcloud sync</h2>
+    <div class="settings-grid"><section class="panel"><h2>WebDAV sync</h2>
       <div class="sync-details">${summary}</div></section>
     <section class="panel"><h2>Imports</h2>${imports.length ? `<ul class="log-list">${imports.join("")}</ul>` : '<p class="muted">No import activity yet.</p>'}</section>
     ${warnings.length ? `<section class="panel"><h2>Warnings</h2><ul class="log-list">${warnings.map((item) => `<li>${escape(typeof item === "string" ? item : item.message || display(item))}</li>`).join("")}</ul></section>` : ""}</div>`;
@@ -237,18 +237,25 @@ function readerSettingOptions(id, selected) {
 }
 
 // Keep path recognition in step with sync.webdav_connection, including subfolder installs.
-function isShareLink(url) {
+function webdavPath(url) {
   let path;
   try { path = new URL(url).pathname; }
-  catch { return false; }
-  if (path.includes("/remote.php/")) return false;
-  if (path.includes("/public.php/")) return /\/public\.php\/dav\/files\/[A-Za-z0-9_-]+(?:\/.*)?$/.test(path);
-  return /\/(?:index\.php\/)?s\/[A-Za-z0-9_-]+\/?$/.test(path);
+  catch { return "account"; }
+  if (path.includes("/remote.php/")) return "account";
+  if (path.includes("/public.php/")) return /\/public\.php\/dav\/files\/[A-Za-z0-9_-]+(?:\/.*)?$/.test(path) ? "share" : "account";
+  if (/\/index\.php\/s\/[A-Za-z0-9_-]+\/?$/.test(path)) return "share";
+  // A short share URL can also be the literal path to an account folder.
+  return /\/s\/[A-Za-z0-9_-]+\/?$/.test(path) ? "ambiguous" : "account";
 }
 
 function connectionValues(data) {
   const webdav_url = data.get("webdav_url")?.trim() ?? "";
-  const webdav_username = isShareLink(webdav_url) ? "" : data.get("webdav_username")?.trim() ?? "";
+  // Share mode disables the username, so FormData omits it.
+  const webdav_username = data.get("webdav_username")?.trim() ?? "";
+  if (webdavPath(webdav_url) === "ambiguous" && data.has("webdav_username") &&
+      (!webdav_username || webdav_username === "anonymous")) {
+    throw new Error("Enter your WebDAV username or choose Use share link.");
+  }
   const values = { webdav_url, webdav_username };
   const password = data.get("webdav_password");
   if (password) values.webdav_password = password;
@@ -272,7 +279,13 @@ function bindConnection(form, settings) {
   const result = form.querySelector("#connection-result");
   const hint = form.querySelector("#connection-hint");
   const mode = form.querySelector("#connection-mode");
+  const toggle = form.querySelector("#connection-toggle");
   const usernameSupported = !username.disabled;
+  const savedKind = webdavPath(settings.webdav_url);
+  const savedShare = savedKind === "share" || (savedKind === "ambiguous" &&
+    (!settings.webdav_username || settings.webdav_username === "anonymous"));
+  if (savedShare) username.value = "";
+  let accountUrl = savedShare ? "" : settings.webdav_url;
   let accountName = username.value;
   let share = false;
   let pending;
@@ -283,7 +296,8 @@ function bindConnection(form, settings) {
   function updateConnection() {
     pending?.abort();
     pending = null;
-    const publicLink = isShareLink(url.value);
+    const kind = webdavPath(url.value);
+    const publicLink = kind === "share" || (kind === "ambiguous" && url.value.trim() !== accountUrl);
     if (publicLink !== share) {
       if (publicLink) accountName = username.value;
       username.value = publicLink ? "" : accountName;
@@ -292,32 +306,39 @@ function bindConnection(form, settings) {
     username.disabled = share || !usernameSupported;
     username.closest("label").hidden = share;
     password.closest("label").classList.toggle("wide", share);
-    form.querySelector("#password-label").textContent = share ? "Share password" : "App password";
+    form.querySelector("#password-label").textContent = share ? "Share password" : "Password or app password";
     mode.hidden = !url.value;
     mode.textContent = share ? "Share link" : "WebDAV account";
+    toggle.hidden = kind !== "ambiguous" || !usernameSupported;
+    toggle.textContent = share ? "Use WebDAV account" : "Use share link";
     const saved = settings.webdav_password_set && url.value.trim() === settings.webdav_url &&
-      (share || username.value.trim() === settings.webdav_username);
+      share === savedShare && (share || username.value.trim() === settings.webdav_username);
     password.placeholder = saved ? "Saved on this PC" : "";
-    hint.textContent = (share ? "Nextcloud uses the share link and its password to sign you in."
-      : "For a WebDAV account, enter your Nextcloud username and app password.") +
+    hint.textContent = (share ? "Use the password for this share link. No username is needed."
+      : "Enter your WebDAV username and password. If your server requires an app password, use it here.") +
       (saved ? " Leave the password blank to use the saved one." : "");
     button.disabled = !settings.backend_version;
     if (button.disabled) feedback("Restart the updated Elementley background process and reload Settings to test the connection.", "warning");
     else feedback("Checks access without saving settings or syncing files.");
   }
   for (const control of [url, username, password]) control.addEventListener("input", updateConnection);
+  toggle.addEventListener("click", () => {
+    accountUrl = share ? url.value.trim() : "";
+    updateConnection();
+    (share ? password : username).focus();
+  });
   updateConnection();
   button.addEventListener("click", async () => {
     const request = new AbortController();
     pending = request;
     button.disabled = true;
-    feedback("Checking Nextcloud…", "pending");
+    feedback("Checking WebDAV access…", "pending");
     try {
       const body = connectionValues(new FormData(form));
       const reply = await api("/settings/test-connection", { method: "POST", body, signal: request.signal });
       if (request === pending) feedback(reply.message, reply.library === "different" ? "warning" : "success");
     } catch (error) {
-      if (request === pending) feedback(error.message || "Could not reach Nextcloud.", "error");
+      if (request === pending) feedback(error.message || "Could not reach the WebDAV server.", "error");
     } finally {
       if (request === pending) {
         pending = null;
@@ -355,15 +376,19 @@ export function renderSettings(settings, target, update, reloadLibrary) {
         ${field("Copy citation shortcut", "shortcut", settings.shortcut || "Ctrl+Shift+Y", 'placeholder="Ctrl+Shift+Y" maxlength="50"')}
         <label class="wide">OCR languages<span class="setting-hint">Use Tesseract language codes joined by +, such as eng+ces.</span><input name="ocr_languages" value="${escape(settings.ocr_languages || "eng")}"></label>
       </div></section>
-      <section class="panel"><div class="connection-heading"><h2>Nextcloud WebDAV</h2><span id="connection-mode"></span></div><div class="stack">
+      <section class="panel"><div class="connection-heading"><h2>WebDAV sync</h2>
+        <div><button type="button" class="button secondary small" id="connection-toggle" hidden></button> <span id="connection-mode"></span></div>
+      </div><div class="stack">
         <div>
           <label><input type="checkbox" name="mirror_documents" aria-describedby="mirror-documents-hint" ${settings.mirror_documents !== false ? "checked" : ""}> Keep all documents offline on this PC</label>
           <span id="mirror-documents-hint" class="setting-hint">Turn this off to download files when you open them. Existing local copies stay on this PC. Metadata and annotations still sync, and local files still upload. Full-text search covers only PDFs indexed on this PC.</span>
         </div>
-        <label>Sync folder URL<span class="setting-hint">Paste a writable Nextcloud share link or the WebDAV URL for a dedicated folder in your account.</span><input name="webdav_url" type="url" value="${escape(settings.webdav_url)}" placeholder="https://cloud.example.org/s/…"></label>
+        <label><span id="webdav-url-label">HTTPS WebDAV folder URL</span>
+          <span id="webdav-url-hint" class="setting-hint">Paste the WebDAV URL or a supported share link for a dedicated folder you can read and write to.</span>
+          <input name="webdav_url" type="url" aria-labelledby="webdav-url-label" aria-describedby="webdav-url-hint" value="${escape(settings.webdav_url)}" placeholder="https://example.org/dav/elementley/"></label>
         <div class="form-grid">
-          ${field("Username", "webdav_username", isShareLink(settings.webdav_url) ? "" : settings.webdav_username, 'autocomplete="username"')}
-          <label><span id="password-label">App password</span><input name="webdav_password" type="password" autocomplete="new-password" aria-describedby="connection-hint"></label>
+          ${field("Username", "webdav_username", settings.webdav_username, 'autocomplete="username"')}
+          <label><span id="password-label">Password or app password</span><input name="webdav_password" type="password" autocomplete="new-password" aria-describedby="connection-hint"></label>
           <p class="wide setting-hint" id="connection-hint"></p>
         </div>
         <div class="connection-check">

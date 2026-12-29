@@ -1,6 +1,12 @@
 # Elementley for Android
 
-This standalone reader uses the Windows app’s format 1 Nextcloud library. It reads `library.json` and the change records under `commits/`, checks their identities, and rebuilds the catalog on the phone. Refresh reuses verified metadata and rejects incomplete histories.
+This standalone reader connects to the same WebDAV sync folder as Elementley for Windows. It reads the format 1 `library.json` and the change records under `commits/`, checks their identities, and rebuilds the catalog on the phone. Refresh reuses verified metadata and rejects incomplete histories.
+
+## Connect your library
+
+1. Sync the library from Windows once. The server must provide a dedicated HTTPS WebDAV folder with Basic authentication and support for `GET` and `PROPFIND`. Publishing annotations also requires `HEAD`, `MKCOL`, `PUT`, `MOVE` with overwrite disabled, and `DELETE` for staging cleanup.
+2. In Android 0.2.6, enter the final **WebDAV folder URL or share link**. For a direct folder such as `https://dav.example.org/libraries/Elementley/`, supply your **Username** and **Password** or app password. For supported share links ending in `/s/token` or `/index.php/s/token`, leave the username blank and use the share password. A regular web page or a folder of loose PDFs cannot serve as the sync folder.
+3. Tap **Connect to WebDAV**. The app downloads catalog records first. It fetches a PDF only when you open it or select **Make available offline**. Use **Settings → Sign in again** if your credentials change.
 
 After a successful descriptor check, the app encrypts the URL, username, password and library ID using an Android Keystore key. They are stored in the app’s private no-backup directory. Disconnect removes the saved connection and its key. Installing the APK over a signed release preserves the existing sign-in. If the older version never finished connecting, enter the password once after upgrading.
 

@@ -72,7 +72,7 @@ def test_httpx_errors_with_no_original_exception(kind, detail, expected):
         raise kind(f"{detail} {_SENSITIVE}", request=request)
 
     message = diagnostic(fail)
-    assert message.startswith("Could not finish the Nextcloud exchange.")
+    assert message.startswith("Could not finish WebDAV sync.")
     assert expected in message
 
 
@@ -83,7 +83,7 @@ def test_httpx_errors_with_no_original_exception(kind, detail, expected):
 def test_server_response_is_distinct_from_connection_failure(status, expected):
     message = diagnostic(lambda request: httpx.Response(status, text=_SENSITIVE))
     assert f"HTTP {status}" in message
-    assert expected in message and "Could not finish the Nextcloud exchange" not in message
+    assert expected in message and "Could not finish WebDAV sync" not in message
 
 
 @pytest.mark.parametrize(("kind", "expected"), [

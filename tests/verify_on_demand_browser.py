@@ -106,10 +106,15 @@ def verify(browser, root):
             page.get_by_role("button", name=TITLE, exact=True).click()
             panel = page.locator("#article-detail")
             expect(panel.locator('[data-storage="cloud"]').first).to_be_visible()
+            expect(panel.locator('[data-storage="cloud"]').first).to_have_attribute(
+                "title", "Downloads from the server when opened and stays on this PC."
+            )
+            expect(page.locator("#toolbar-open")).to_have_attribute("title", "Download and open PDF")
             panel.get_by_role("button", name="Notes", exact=True).click()
             expect(panel).to_contain_text(NOTE)
             files_in_library(page)
             expect(panel.locator('[data-storage="cloud"]')).to_have_count(2)
+            expect(panel.get_by_role("link", name="Download values.csv from the server")).to_be_visible()
             assert not remote.object_reads()
             panel.get_by_role("button", name="Download and open experiment.pdf").click()
             expect_page(page, 1, TEXT)
@@ -131,6 +136,7 @@ def verify(browser, root):
             wait_for_status(page, laptop.get(API + "/status").raise_for_status().json()["last_sync"])
             action = page.locator("#reader-cloud-open")
             expect(action).to_be_visible(timeout=12000)
+            expect(page.locator("#reader-state")).to_contain_text("The updated PDF is on the server.")
             expect_page(page, 1, TEXT)
             assert not remote.object_reads()
             action.click()

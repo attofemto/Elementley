@@ -1,4 +1,4 @@
-"""Immutable commit and PDF exchange with a Nextcloud WebDAV folder."""
+"""Immutable commit and PDF exchange with an HTTPS WebDAV folder."""
 
 import errno
 import hashlib
@@ -61,7 +61,7 @@ def _check_url(url):
         normalized = str(httpx.URL(url))
         origin = _origin(urlsplit(normalized))
     except (ValueError, httpx.InvalidURL):
-        raise SyncError("Enter a valid Nextcloud WebDAV folder URL.") from None
+        raise SyncError("Enter a valid WebDAV folder URL.") from None
     if (
         not host or not parsed.path.strip("/") or parsed.query or parsed.fragment
         or parsed.username is not None or parsed.password is not None
@@ -76,11 +76,11 @@ def _origin(parsed):
 
 
 def webdav_connection(url, username):
-    """Resolve Nextcloud's public browser link to its authenticated DAV endpoint."""
+    """Keep direct WebDAV URLs intact and translate supported public links."""
     try:
         parsed = urlsplit(url)
     except ValueError:
-        raise SyncError("Enter a valid Nextcloud WebDAV folder URL.") from None
+        raise SyncError("Enter a valid WebDAV folder URL.") from None
     if "/remote.php/" in parsed.path:
         return url, username
     if _PUBLIC_DAV.fullmatch(parsed.path):
@@ -90,6 +90,10 @@ def webdav_connection(url, username):
     share = _SHARE_LINK.fullmatch(parsed.path)
     if share:
         prefix, token = share.groups()
+        # A normal account folder can also end in /s/name. Saved short links
+        # have the anonymous login, while explicit share paths are unambiguous.
+        if username and username != "anonymous" and not parsed.path[len(prefix):].startswith("/index.php/s/"):
+            return url, username
         endpoint = urlunsplit(parsed._replace(path=f"{prefix}/public.php/dav/files/{token}"))
         return endpoint, "anonymous"
     return url, username
@@ -100,7 +104,7 @@ def _limited_body(response):
     for block in response.iter_bytes(_CHUNK):
         result.extend(block)
         if len(result) > MAX_SYNC_RECORD_BYTES:
-            raise SyncError("A Nextcloud sync record exceeds the supported size.")
+            raise SyncError("A remote sync record exceeds the supported size.")
     return bytes(result)
 
 
@@ -111,9 +115,9 @@ def _transport_detail(error):
     if isinstance(error, httpx.ConnectTimeout):
         return "Connecting timed out. Check that the server is online and any required VPN is connected."
     if isinstance(error, httpx.ReadTimeout):
-        return "Reading from Nextcloud timed out. Check the connection and retry when the server responds."
+        return "Reading from the WebDAV server timed out. Check the connection and retry when the server responds."
     if isinstance(error, httpx.WriteTimeout):
-        return "Sending data to Nextcloud timed out. Check your upload connection and retry."
+        return "Sending data to the WebDAV server timed out. Check your upload connection and retry."
     if isinstance(error, httpx.PoolTimeout):
         return "Waiting for a free connection timed out. Wait for other transfers to finish and retry."
 
@@ -142,14 +146,14 @@ def _transport_detail(error):
                 "If you use Tailscale, check its connection and DNS settings.")
     if (any(isinstance(cause, ConnectionRefusedError) for cause in causes)
             or codes & {errno.ECONNREFUSED, 10061} or "refused" in message or "winerror 10061" in message):
-        return "The connection was refused. Check that Nextcloud is running and the HTTPS port is correct."
+        return "The connection was refused. Check that the server is running and the HTTPS port is correct."
     if (codes & {errno.ENETUNREACH, errno.EHOSTUNREACH, 10051, 10065}
             or "unreachable" in message or "no route to host" in message):
         return "The server is unreachable. Check this PC’s network and connect to any required VPN."
     if codes & {errno.ETIMEDOUT, 10060} or "timed out" in message:
         return "The connection timed out. Check the server and any required VPN, then retry."
     if isinstance(causes[0], httpx.ConnectError):
-        return "Could not connect to Nextcloud. Check the server address, network and any required VPN."
+        return "Could not connect to the WebDAV server. Check the server address, network and any required VPN."
     if isinstance(causes[0], (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)):
         return "The connection was interrupted. Check the network and retry the transfer."
     return "Check the connection and retry."
@@ -159,17 +163,17 @@ def _check(status, accepted, action):
     if status in accepted:
         return
     if status == 401:
-        detail = "Sign-in was rejected. Check the share password or your WebDAV username and app password."
+        detail = "Sign-in was rejected. Check the share password or your WebDAV username and password."
     elif status == 403:
         detail = "Access was denied. Check the folder permissions. Library sync needs editing access."
     elif status == 404:
         detail = "The file or folder was not found. Check the WebDAV folder URL or share link."
     elif status == 405 or (status == 200 and 207 in accepted):
-        detail = "Check that the URL points to a Nextcloud share or WebDAV folder and that WebDAV is enabled."
+        detail = "Check that the URL points to a writable WebDAV folder or supported share link."
     elif status == 407:
         detail = "The proxy requires sign-in. Check this PC’s proxy settings."
     elif status in (413, 507):
-        detail = "Check the Nextcloud upload limit and available storage."
+        detail = "Check the server’s upload limit and available storage."
     elif status == 409:
         detail = "Check that the parent WebDAV folder exists."
     elif status == 423:
@@ -179,10 +183,10 @@ def _check(status, accepted, action):
     elif 300 <= status < 400:
         detail = "The server redirected the request. Use the final WebDAV folder URL or share link."
     elif 500 <= status < 600:
-        detail = "The server or its gateway returned an error. Check Nextcloud availability and retry."
+        detail = "The server or its gateway returned an error. Check server availability and retry."
     else:
         detail = "Check the folder and try again."
-    raise SyncError(f"{action} failed on Nextcloud (HTTP {status}). {detail}")
+    raise SyncError(f"{action} failed on the WebDAV server (HTTP {status}). {detail}")
 
 
 class _Dav:
@@ -206,12 +210,12 @@ class _Dav:
         try:
             xml = raw.decode("utf-8")
             if "<!DOCTYPE" in xml.upper():
-                raise SyncError("A Nextcloud folder listing contains an unsupported document type.")
+                raise SyncError("A WebDAV folder listing contains an unsupported document type.")
             listing = ElementTree.fromstring(xml)
         except (ElementTree.ParseError, UnicodeDecodeError) as exc:
-            raise SyncError("Nextcloud sent an invalid folder listing.") from exc
+            raise SyncError("The WebDAV server sent an invalid folder listing.") from exc
         if listing.tag != _DAV + "multistatus":
-            raise SyncError("Nextcloud sent an unexpected folder listing.")
+            raise SyncError("The WebDAV server sent an unexpected folder listing.")
         expected = unquote(urlsplit(self.url(path)).path).rstrip("/")
         entries = {}
         for item in listing.findall(_DAV + "response"):
@@ -243,7 +247,7 @@ class _Dav:
                     entries[child] = resource.find(_DAV + "collection") is not None
                     break
         if "" not in entries:
-            raise SyncError("Nextcloud did not identify the requested folder in its listing.")
+            raise SyncError("The WebDAV server did not identify the requested folder in its listing.")
         return entries
 
     def folder(self, path):
@@ -253,13 +257,13 @@ class _Dav:
             if properties and properties[""]:
                 return
             if properties:
-                raise SyncError("A Nextcloud file occupies a path reserved for a sync folder.")
+                raise SyncError("A remote file occupies a path reserved for a sync folder.")
         _check(response.status_code, {201}, "Creating the sync folder")
 
     def files(self, path):
         entries = self.properties(path, 1)
         if entries is None or not entries[""]:
-            raise SyncError("A required Nextcloud sync folder is missing.")
+            raise SyncError("A required remote sync folder is missing.")
         return {name: folder for name, folder in entries.items() if name}
 
     def bytes(self, path, *, missing=False):
@@ -300,7 +304,7 @@ class _Dav:
             if observed is None:
                 observed = self.digest(stage)
             if observed.lower() != digest:
-                raise SyncError("A staged Nextcloud file failed its SHA-256 integrity check.")
+                raise SyncError("A staged file on the server failed its SHA-256 integrity check.")
             try:
                 moved = self.client.request(
                     "MOVE", self.url(stage),
@@ -329,12 +333,12 @@ class _Dav:
         observed = self.digest(target, missing=True)
         if observed is not None:
             if observed != digest:
-                raise SyncError("A Nextcloud attachment object has changed since publication.")
+                raise SyncError("A remote attachment has changed since publication.")
             return self.download_pdf(digest, path, file_hash=file_hash, before_replace=before_repair)
         with path.open("rb") as source:
             published = self.publish(target, source, path.stat().st_size, digest, "application/octet-stream")
         if not published and self.digest(target) != digest:
-            raise SyncError("A Nextcloud attachment object has changed since publication.")
+            raise SyncError("A remote attachment has changed since publication.")
         return False
 
     def download_pdf(self, digest, target, *, file_hash=_file_hash, before_replace=None):
@@ -368,9 +372,9 @@ def _decode(raw, label):
     try:
         value = json.loads(raw)
     except (ValueError, RecursionError) as exc:
-        raise SyncError(f"Nextcloud returned an invalid {label}.") from exc
+        raise SyncError(f"The WebDAV server returned an invalid {label}.") from exc
     if not isinstance(value, dict):
-        raise SyncError(f"Nextcloud returned an invalid {label}.")
+        raise SyncError(f"The WebDAV server returned an invalid {label}.")
     return value
 
 
@@ -381,7 +385,7 @@ def _library_id(raw):
         type(descriptor.get("format")) is not int or descriptor["format"] != 1
         or not isinstance(remote, str) or not _IDENTIFIER.fullmatch(remote)
     ):
-        raise SyncError("The Nextcloud folder has an unsupported library descriptor.")
+        raise SyncError("The sync folder has an unsupported library descriptor.")
     return remote
 
 
@@ -390,7 +394,7 @@ def _initialize(dav, store, local):
     if root is None:
         dav.folder("")
     elif not root[""]:
-        raise SyncError("The configured Nextcloud path is a file. Choose a dedicated folder.")
+        raise SyncError("The configured WebDAV path is a file. Choose a dedicated folder.")
     raw = dav.bytes("library.json", missing=True)
     if raw is None:
         library = store.library_id or uuid.uuid4().hex
@@ -400,7 +404,7 @@ def _initialize(dav, store, local):
     remote = _library_id(raw)
     if store.library_id != remote:
         if local:
-            raise SyncError("This PC and the Nextcloud folder contain different libraries.")
+            raise SyncError("This PC and the remote folder contain different libraries.")
         store.set_library_id(remote)
     for folder in ("staging", "commits", "objects"):
         if not root or not root.get(folder):
@@ -425,9 +429,9 @@ def _scan(dav, progress):
             sequence, digest = int(match[1]), match[2]
             key = (actor, sequence)
             if not 0 < sequence <= _MAX_SEQUENCE:
-                raise SyncError("A Nextcloud change has an invalid device sequence.")
+                raise SyncError("A remote change has an invalid device sequence.")
             if key in seen or digest in result:
-                raise SyncError("Nextcloud contains divergent changes with the same device sequence.")
+                raise SyncError("The sync folder contains divergent changes with the same device sequence.")
             seen.add(key)
             result[digest] = (actor, sequence, f"commits/{actor}/{name}")
         progress.update(remote=len(result))
@@ -447,10 +451,10 @@ def _read_commit(dav, entry, digest, library):
         or canonical(change) != raw
         or commit_id({key: value for key, value in change.items() if key != "id"}) != digest
     ):
-        raise SyncError("A Nextcloud change record does not match its stored identity.")
+        raise SyncError("A remote change record does not match its stored identity.")
     for operation in change["ops"]:
         if not isinstance(operation, dict) or set(operation) != {"entity", "field", "key", "value"}:
-            raise SyncError("A Nextcloud change has an invalid operation.")
+            raise SyncError("A remote change has an invalid operation.")
         if operation["entity"] == "attachment" and operation["field"] == "base" and operation["value"] is not None:
             _object_path(operation["value"])
     return change
@@ -520,7 +524,7 @@ def _listed_object(entries, digest):
     _object_path(digest)
     is_folder = entries.get(f"{digest}.pdf")
     if is_folder:
-        raise SyncError("A Nextcloud folder occupies a path reserved for an attachment file.")
+        raise SyncError("A remote folder occupies a path reserved for an attachment file.")
     return is_folder is not None
 
 
@@ -551,7 +555,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progre
     remote_sequences = {(entry[0], entry[1]): key for key, entry in remote.items()}
     for digest, change in local.items():
         if remote_sequences.get((change["actor"], change["seq"]), digest) != digest:
-            raise SyncError("A local change and a Nextcloud change claim the same device sequence.")
+            raise SyncError("A local change and a remote change claim the same device sequence.")
 
     # A deferred object has already been published, even if its change needs to
     # be republished after a server rollback. Check its listing on every sync.
@@ -568,7 +572,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progre
         path = store.blob(digest)
         if digest in pending and not path.is_file():
             if not listed:
-                raise SyncError("A referenced Nextcloud attachment is missing.")
+                raise SyncError("A referenced remote attachment is missing.")
             if mirror_enabled():
                 dav.download_pdf(digest, path, file_hash=file_hash)
             else:
@@ -602,7 +606,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progre
                 if remote_objects is None:
                     remote_objects = dav.files("objects")
                 if not _listed_object(remote_objects, digest):
-                    raise SyncError("A referenced Nextcloud attachment is missing.")
+                    raise SyncError("A referenced remote attachment is missing.")
                 if not path.is_file() and digest not in unpublished_objects:
                     deferred.add(digest)
                     progress.update(checked=len(checked_downloads))
@@ -643,7 +647,7 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progre
         path = _commit_path(change)
         data = canonical(change)
         if not dav.publish_json(path, data) and dav.bytes(path) != data:
-            raise SyncError("A Nextcloud change record has changed since publication.")
+            raise SyncError("A remote change record has changed since publication.")
         uploaded += 1
         progress.update(uploaded=uploaded)
         published.add(change["id"])
@@ -655,10 +659,10 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop, progre
             continue
         change = local[key]
         if dav.bytes(remote[key][2]) != canonical(change):
-            raise SyncError("A Nextcloud change record has changed since publication.")
+            raise SyncError("A remote change record has changed since publication.")
         for digest in store.object_refs(change) - checked_uploads:
             if dav.digest(_object_path(digest)) != digest:
-                raise SyncError("A Nextcloud PDF object has changed since publication.")
+                raise SyncError("A remote PDF has changed since publication.")
             checked_uploads.add(digest)
         published.add(key)
 
@@ -695,9 +699,9 @@ def _connection(url, username, password, transport):
         with _client(username, password, transport) as client:
             yield _Dav(client, endpoint)
     except (httpx.HTTPError, socket.gaierror, ssl.SSLError, ConnectionError, TimeoutError) as exc:
-        raise SyncError(f"Could not finish the Nextcloud exchange. {_transport_detail(exc)}") from None
+        raise SyncError(f"Could not finish WebDAV sync. {_transport_detail(exc)}") from None
     except httpx.InvalidURL:
-        raise SyncError("Check the Nextcloud folder URL and the proxy address on this PC.") from None
+        raise SyncError("Check the WebDAV folder URL and the proxy address on this PC.") from None
     except OSError:
         raise SyncError("Could not read or write a local sync file. Check storage and file access.") from None
     except ValueError:
@@ -717,9 +721,9 @@ def probe_webdav(url, username, password, *, transport=None):
     with _connection(url, username, password, transport) as dav:
         root = dav.properties("", 0)
         if root is None:
-            raise SyncError("Nextcloud could not find this folder (HTTP 404). Check the folder URL and permissions.")
+            raise SyncError("The WebDAV server could not find this folder (HTTP 404). Check the folder URL and permissions.")
         if not root[""]:
-            raise SyncError("This URL points to a file. Choose a dedicated Nextcloud folder.")
+            raise SyncError("This URL points to a file. Choose a dedicated WebDAV folder.")
         raw = dav.bytes("library.json", missing=True)
         return _library_id(raw) if raw is not None else None
 
@@ -730,7 +734,7 @@ def fetch_attachment(store, url, username, password, digest, *, transport=None,
     _object_path(digest)
     with _connection(url, username, password, transport) as dav:
         if _library_id(dav.bytes("library.json")) != store.library_id:
-            raise SyncError("This PC and the Nextcloud folder contain different libraries.")
+            raise SyncError("This PC and the remote folder contain different libraries.")
         target = store.blob(digest)
         installed = dav.download_pdf(digest, target, file_hash=file_hash,
                                      before_replace=before_repair if target.is_file() else None)

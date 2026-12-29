@@ -165,7 +165,7 @@ function articleTrashReadonly(article) {
 function readerReadonly(context) { return context.readonly || context.trashReadonly; }
 
 function describeReaderAccess(context) {
-  if (context.cloudUpdate) readerStatus("Read-only · The synced PDF is in Nextcloud.");
+  if (context.cloudUpdate) readerStatus("Read-only · The updated PDF is on the server.");
   else if (context.trashReadonly) readerStatus("Read-only until this paper is restored or its Trash conflict is resolved");
   else readerStatus(context.readonly ? "Read-only PDF" : "Changes save to this PDF");
 }
@@ -531,7 +531,7 @@ async function activateDocument(context, focus, { automatic = false } = {}) {
     // Closing a tab can reveal another tab whose PDF changed on a different PC.
     releasePdf(context);
     controls();
-    message.textContent = "This PDF is in Nextcloud. Download it to read it on this PC.";
+    message.textContent = "This PDF is on the server. Download it to read it on this PC.";
     readerStatus("Cloud only");
     cloudOpen.hidden = false;
   } else {
@@ -769,7 +769,7 @@ async function openPdf(context, visit = context.visit) {
     if (isActive(context, visit)) {
       clearPasswordPrompt();
       if (context.cloudOnly) {
-        message.textContent = "Could not open this PDF from Nextcloud. Check your connection and try again.";
+        message.textContent = "Could not open this PDF from the server. Check your connection and try again.";
         readerStatus("Download failed");
         cloudOpen.hidden = false;
       } else {
@@ -799,7 +799,7 @@ async function loadPdf(context, visit = context.visit) {
   const revision = context.revision;
   const downloading = context.cloudOnly;
   if (downloading) {
-    readerStatus("Downloading from Nextcloud…");
+    readerStatus("Downloading from the server…");
     message.textContent = "Saving this PDF on this PC…";
   }
   const task = pdfjs.getDocument({
