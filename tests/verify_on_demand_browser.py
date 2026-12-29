@@ -31,7 +31,8 @@ def verify_older_settings(browser, root):
                 route.fulfill(status=400, json={"detail": "Unknown settings"})
                 return
             response = route.fetch()
-            payload = {key: value for key, value in response.json().items() if key not in unsupported}
+            payload = {key: value for key, value in response.json().items()
+                       if key not in unsupported and key != "backend_version"}
             route.fulfill(response=response, json=payload)
 
         with (
@@ -41,7 +42,11 @@ def verify_older_settings(browser, root):
             isolated_page(browser, url) as page,
         ):
             page.route(url + API + "/settings", older_settings)
-            page.locator('[data-view="settings"]').click()
+            with page.expect_response(url + "/openapi.json") as schema:
+                page.locator('[data-view="settings"]').click()
+            expect(page.locator("#backend-version")).to_have_text(schema.value.json()["info"]["version"])
+            expect(page.get_by_role("button", name="Test connection")).to_be_disabled()
+            expect(page.locator("#connection-result")).to_contain_text("Restart")
             warning = page.locator("#settings-compatibility")
             expect(warning).to_be_visible()
             expect(warning).to_contain_text("restart the background process")

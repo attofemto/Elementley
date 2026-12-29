@@ -1,5 +1,6 @@
 """Immutable commit and PDF exchange with a Nextcloud WebDAV folder."""
 
+import errno
 import hashlib
 import heapq
 import io
@@ -7,6 +8,8 @@ import ipaddress
 import json
 import os
 import re
+import socket
+import ssl
 import tempfile
 import uuid
 from collections import defaultdict
@@ -55,8 +58,8 @@ def _check_url(url):
         host = parsed.hostname
         normalized = str(httpx.URL(url))
         origin = _origin(urlsplit(normalized))
-    except (ValueError, httpx.InvalidURL) as exc:
-        raise SyncError("Enter a valid Nextcloud WebDAV folder URL.") from exc
+    except (ValueError, httpx.InvalidURL):
+        raise SyncError("Enter a valid Nextcloud WebDAV folder URL.") from None
     if (
         not host or not parsed.path.strip("/") or parsed.query or parsed.fragment
         or parsed.username is not None or parsed.password is not None
@@ -72,7 +75,10 @@ def _origin(parsed):
 
 def webdav_connection(url, username):
     """Resolve Nextcloud's public browser link to its authenticated DAV endpoint."""
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise SyncError("Enter a valid Nextcloud WebDAV folder URL.") from None
     if "/remote.php/" in parsed.path:
         return url, username
     if _PUBLIC_DAV.fullmatch(parsed.path):
@@ -96,17 +102,82 @@ def _limited_body(response):
     return bytes(result)
 
 
+def _transport_detail(error):
+    """Classify HTTPX → httpcore → socket/TLS failures without exposing a URL or credentials."""
+    if isinstance(error, httpx.ProxyError):
+        return "The proxy connection failed. Check the proxy settings and sign-in on this PC."
+    if isinstance(error, httpx.ConnectTimeout):
+        return "Connecting timed out. Check that the server is online and any required VPN is connected."
+    if isinstance(error, httpx.ReadTimeout):
+        return "Reading from Nextcloud timed out. Check the connection and retry when the server responds."
+    if isinstance(error, httpx.WriteTimeout):
+        return "Sending data to Nextcloud timed out. Check your upload connection and retry."
+    if isinstance(error, httpx.PoolTimeout):
+        return "Waiting for a free connection timed out. Wait for other transfers to finish and retry."
+
+    causes = []
+    while error is not None and error not in causes:
+        causes.append(error)
+        error = error.__cause__ or error.__context__
+    codes = {code for cause in causes for code in (getattr(cause, "errno", None), getattr(cause, "winerror", None))}
+    # Some transports keep only the platform message. Match known reason tokens,
+    # but never include any of the original text in the displayed diagnostic.
+    message = " ".join(str(cause) for cause in causes).casefold()
+    certificate = next((cause for cause in causes if isinstance(cause, ssl.SSLCertVerificationError)), None)
+    if certificate is not None or "certificate_verify_failed" in message or "certificate verify failed" in message:
+        code = getattr(certificate, "verify_code", None)
+        if code in (62, 64) or "hostname mismatch" in message or "ip address mismatch" in message:
+            return "The HTTPS certificate does not match the hostname. Use the server name on the certificate."
+        if code in (9, 10) or "certificate has expired" in message or "not yet valid" in message:
+            return "The HTTPS certificate is outside its valid dates. Check this PC’s clock and the certificate dates."
+        return ("The HTTPS certificate could not be verified. Check the server’s certificate chain "
+                "and whether its issuing certificate authority is trusted.")
+    if any(isinstance(cause, ssl.SSLError) for cause in causes) or "[ssl:" in message:
+        return "The TLS handshake failed. Check the server’s HTTPS configuration and port."
+    if (any(isinstance(cause, socket.gaierror) for cause in causes) or codes & {11001, 11002, 11003, 11004}
+            or "getaddrinfo failed" in message or "name resolution" in message or "name or service not known" in message):
+        return ("DNS could not resolve the server name. Check the hostname and network. "
+                "If you use Tailscale, check its connection and DNS settings.")
+    if (any(isinstance(cause, ConnectionRefusedError) for cause in causes)
+            or codes & {errno.ECONNREFUSED, 10061} or "refused" in message or "winerror 10061" in message):
+        return "The connection was refused. Check that Nextcloud is running and the HTTPS port is correct."
+    if (codes & {errno.ENETUNREACH, errno.EHOSTUNREACH, 10051, 10065}
+            or "unreachable" in message or "no route to host" in message):
+        return "The server is unreachable. Check this PC’s network and connect to any required VPN."
+    if codes & {errno.ETIMEDOUT, 10060} or "timed out" in message:
+        return "The connection timed out. Check the server and any required VPN, then retry."
+    if isinstance(causes[0], httpx.ConnectError):
+        return "Could not connect to Nextcloud. Check the server address, network and any required VPN."
+    if isinstance(causes[0], (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)):
+        return "The connection was interrupted. Check the network and retry the transfer."
+    return "Check the connection and retry."
+
+
 def _check(status, accepted, action):
     if status in accepted:
         return
-    if status in (401, 403):
-        detail = "Check your Nextcloud credentials and folder permissions. A shared link needs editing access."
+    if status == 401:
+        detail = "Sign-in was rejected. Check the share password or your WebDAV username and app password."
+    elif status == 403:
+        detail = "Access was denied. Check the folder permissions. Library sync needs editing access."
+    elif status == 404:
+        detail = "The file or folder was not found. Check the WebDAV folder URL or share link."
+    elif status == 405 or (status == 200 and 207 in accepted):
+        detail = "Check that the URL points to a Nextcloud share or WebDAV folder and that WebDAV is enabled."
+    elif status == 407:
+        detail = "The proxy requires sign-in. Check this PC’s proxy settings."
     elif status in (413, 507):
         detail = "Check the Nextcloud upload limit and available storage."
     elif status == 409:
         detail = "Check that the parent WebDAV folder exists."
+    elif status == 423:
+        detail = "The file or folder is locked. Wait for other transfers to finish and retry."
+    elif status == 429:
+        detail = "The server is limiting requests. Wait a few minutes before retrying."
     elif 300 <= status < 400:
-        detail = "Use the final WebDAV folder URL."
+        detail = "The server redirected the request. Use the final WebDAV folder URL or share link."
+    elif 500 <= status < 600:
+        detail = "The server or its gateway returned an error. Check Nextcloud availability and retry."
     else:
         detail = "Check the folder and try again."
     raise SyncError(f"{action} failed on Nextcloud (HTTP {status}). {detail}")
@@ -179,7 +250,8 @@ class _Dav:
             properties = self.properties(path, 0)
             if properties and properties[""]:
                 return
-            raise SyncError("A Nextcloud file occupies a path reserved for a sync folder.")
+            if properties:
+                raise SyncError("A Nextcloud file occupies a path reserved for a sync folder.")
         _check(response.status_code, {201}, "Creating the sync folder")
 
     def files(self, path):
@@ -544,22 +616,34 @@ def _exchange(dav, store, verify_commits, file_hash, before_repair, stop=None):
     }
 
 
+def _client(username, password, transport):
+    try:
+        return httpx.Client(
+            auth=(username, password), transport=transport,
+            timeout=httpx.Timeout(60, connect=10), follow_redirects=False,
+            headers={"User-Agent": "PaperLibrary/0.1", "X-Requested-With": "XMLHttpRequest"},
+        )
+    except (ValueError, httpx.InvalidURL, ImportError):
+        # HTTPX configuration errors can include the entire authenticated proxy URL.
+        raise SyncError("Could not configure the connection. Check the proxy settings on this PC.") from None
+    except OSError:
+        raise SyncError("Could not load the HTTPS trust settings. Check the certificate bundle on this PC.") from None
+
+
 @contextmanager
 def _connection(url, username, password, transport):
     try:
         endpoint, username = webdav_connection(url, username)
-        with httpx.Client(
-            auth=(username, password), transport=transport,
-            timeout=httpx.Timeout(60, connect=10), follow_redirects=False,
-            headers={"User-Agent": "PaperLibrary/0.1", "X-Requested-With": "XMLHttpRequest"},
-        ) as client:
+        with _client(username, password, transport) as client:
             yield _Dav(client, endpoint)
-    except httpx.TransportError as exc:
-        raise SyncError("Could not finish the Nextcloud exchange. Check the connection and retry.") from exc
-    except OSError as exc:
-        raise SyncError("Could not read or write a local sync file. Check storage and file access.") from exc
-    except ValueError as exc:
-        raise SyncError(f"Could not apply a library change. {exc}") from exc
+    except (httpx.HTTPError, socket.gaierror, ssl.SSLError, ConnectionError, TimeoutError) as exc:
+        raise SyncError(f"Could not finish the Nextcloud exchange. {_transport_detail(exc)}") from None
+    except httpx.InvalidURL:
+        raise SyncError("Check the Nextcloud folder URL and the proxy address on this PC.") from None
+    except OSError:
+        raise SyncError("Could not read or write a local sync file. Check storage and file access.") from None
+    except ValueError:
+        raise SyncError("Could not apply a library change. Check the sync folder and library history.") from None
 
 
 def synchronize(store, url, username, password, *, verify_commits=(), transport=None,
@@ -567,6 +651,18 @@ def synchronize(store, url, username, password, *, verify_commits=(), transport=
     """Exchange durable changes once and preserve all local work on failure."""
     with _connection(url, username, password, transport) as dav:
         return _exchange(dav, store, verify_commits, file_hash, before_repair, stop)
+
+
+def probe_webdav(url, username, password, *, transport=None):
+    """Check folder access and identify an existing library without creating or changing anything."""
+    with _connection(url, username, password, transport) as dav:
+        root = dav.properties("", 0)
+        if root is None:
+            raise SyncError("Nextcloud could not find this folder (HTTP 404). Check the folder URL and permissions.")
+        if not root[""]:
+            raise SyncError("This URL points to a file. Choose a dedicated Nextcloud folder.")
+        raw = dav.bytes("library.json", missing=True)
+        return _library_id(raw) if raw is not None else None
 
 
 def fetch_attachment(store, url, username, password, digest, *, transport=None,

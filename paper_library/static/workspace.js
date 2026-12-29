@@ -146,12 +146,105 @@ function readerSettingOptions(id, selected) {
     `<option value="${escape(value)}"${value === selected ? " selected" : ""}>${escape(text)}</option>`).join("");
 }
 
+// Keep path recognition in step with sync.webdav_connection, including subfolder installs.
+function isShareLink(url) {
+  let path;
+  try { path = new URL(url).pathname; }
+  catch { return false; }
+  if (path.includes("/remote.php/")) return false;
+  if (path.includes("/public.php/")) return /\/public\.php\/dav\/files\/[A-Za-z0-9_-]+(?:\/.*)?$/.test(path);
+  return /\/(?:index\.php\/)?s\/[A-Za-z0-9_-]+\/?$/.test(path);
+}
+
+function connectionValues(data) {
+  const webdav_url = data.get("webdav_url")?.trim() ?? "";
+  const webdav_username = isShareLink(webdav_url) ? "" : data.get("webdav_username")?.trim() ?? "";
+  const values = { webdav_url, webdav_username };
+  const password = data.get("webdav_password");
+  if (password) values.webdav_password = password;
+  return values;
+}
+
+async function showLegacyVersion(label) {
+  let version;
+  try {
+    const response = await fetch("/openapi.json", { cache: "no-store" });
+    if (response.ok) version = (await response.json()).info?.version;
+  } catch { /* The older process may already be restarting. */ }
+  if (label.isConnected && label.textContent === "…") label.textContent = version || "Unavailable";
+}
+
+function bindConnection(form, settings) {
+  const url = form.elements.webdav_url;
+  const username = form.elements.webdav_username;
+  const password = form.elements.webdav_password;
+  const button = form.querySelector("#test-connection");
+  const result = form.querySelector("#connection-result");
+  const hint = form.querySelector("#connection-hint");
+  const mode = form.querySelector("#connection-mode");
+  const usernameSupported = !username.disabled;
+  let accountName = username.value;
+  let share = false;
+  let pending;
+  function feedback(text, state = "") {
+    result.textContent = text;
+    result.dataset.state = state;
+  }
+  function updateConnection() {
+    pending?.abort();
+    pending = null;
+    const publicLink = isShareLink(url.value);
+    if (publicLink !== share) {
+      if (publicLink) accountName = username.value;
+      username.value = publicLink ? "" : accountName;
+      share = publicLink;
+    }
+    username.disabled = share || !usernameSupported;
+    username.closest("label").hidden = share;
+    password.closest("label").classList.toggle("wide", share);
+    form.querySelector("#password-label").textContent = share ? "Share password" : "App password";
+    mode.hidden = !url.value;
+    mode.textContent = share ? "Share link" : "WebDAV account";
+    const saved = settings.webdav_password_set && url.value.trim() === settings.webdav_url &&
+      (share || username.value.trim() === settings.webdav_username);
+    password.placeholder = saved ? "Saved on this PC" : "";
+    hint.textContent = (share ? "Nextcloud uses the share link and its password to sign you in."
+      : "For a WebDAV account, enter your Nextcloud username and app password.") +
+      (saved ? " Leave the password blank to use the saved one." : "");
+    button.disabled = !settings.backend_version;
+    if (button.disabled) feedback("Restart the updated Elementley background process and reload Settings to test the connection.", "warning");
+    else feedback("Checks access without saving settings or syncing files.");
+  }
+  for (const control of [url, username, password]) control.addEventListener("input", updateConnection);
+  updateConnection();
+  button.addEventListener("click", async () => {
+    const request = new AbortController();
+    pending = request;
+    button.disabled = true;
+    feedback("Checking Nextcloud…", "pending");
+    try {
+      const body = connectionValues(new FormData(form));
+      const reply = await api("/settings/test-connection", { method: "POST", body, signal: request.signal });
+      if (request === pending) feedback(reply.message, reply.library === "different" ? "warning" : "success");
+    } catch (error) {
+      if (request === pending) feedback(error.message || "Could not reach Nextcloud.", "error");
+    } finally {
+      if (request === pending) {
+        pending = null;
+        button.disabled = false;
+      }
+    }
+  });
+}
+
 export function renderSettings(settings, target, update, reloadLibrary) {
   const styles = Object.entries(settings.citation_styles || {}).map(([id, label]) =>
     `<option value="${escape(id)}" ${settings.citation_style === id ? "selected" : ""}>${escape(label)}</option>`).join("");
-  target.innerHTML = `${heading("Settings")}
+  const version = `<p class="settings-version">Running backend <strong id="backend-version">${escape(settings.backend_version || "…")}</strong></p>`;
+  target.innerHTML = `${heading("Settings", version)}
     <div class="settings-grid">
     <form id="settings-form" class="stack">
+      <p class="warning" id="settings-backend-changed" role="status" hidden>The background process has changed. Save your edits and reopen Settings to refresh the available options.</p>
       <p class="warning" id="settings-compatibility" role="status" hidden>An older Elementley background process is running. You can still save the available settings. To enable the disabled options, restart the background process or restart Windows, then reopen Elementley. Closing the window alone leaves the process running.</p>
       <section class="panel"><h2>Local folders</h2><div class="stack">
         ${field("Watched inbox", "inbox", settings.inbox, 'placeholder="C:\\Papers\\Inbox"')}
@@ -172,15 +265,20 @@ export function renderSettings(settings, target, update, reloadLibrary) {
         ${field("Copy citation shortcut", "shortcut", settings.shortcut || "Ctrl+Shift+Y", 'placeholder="Ctrl+Shift+Y" maxlength="50"')}
         <label class="wide">OCR languages<span class="setting-hint">Use Tesseract language codes joined by +, such as eng+ces.</span><input name="ocr_languages" value="${escape(settings.ocr_languages || "eng")}"></label>
       </div></section>
-      <section class="panel"><h2>Nextcloud WebDAV</h2><div class="stack">
+      <section class="panel"><div class="connection-heading"><h2>Nextcloud WebDAV</h2><span id="connection-mode"></span></div><div class="stack">
         <div>
           <label><input type="checkbox" name="mirror_documents" aria-describedby="mirror-documents-hint" ${settings.mirror_documents !== false ? "checked" : ""}> Keep all documents offline on this PC</label>
           <span id="mirror-documents-hint" class="setting-hint">Turn this off to download files when you open them. Existing local copies stay on this PC. Metadata and annotations still sync, and local files still upload. Full-text search covers only PDFs indexed on this PC.</span>
         </div>
         <label>Sync folder URL<span class="setting-hint">Paste a writable Nextcloud share link or the WebDAV URL for a dedicated folder in your account.</span><input name="webdav_url" type="url" value="${escape(settings.webdav_url)}" placeholder="https://cloud.example.org/s/…"></label>
         <div class="form-grid">
-          ${field("Username (WebDAV accounts)", "webdav_username", settings.webdav_username, 'autocomplete="username"')}
-          <label>App or share password<input name="webdav_password" type="password" autocomplete="new-password" ${settings.webdav_password_set ? 'placeholder="Saved on this PC"' : ""}></label>
+          ${field("Username", "webdav_username", isShareLink(settings.webdav_url) ? "" : settings.webdav_username, 'autocomplete="username"')}
+          <label><span id="password-label">App password</span><input name="webdav_password" type="password" autocomplete="new-password" aria-describedby="connection-hint"></label>
+          <p class="wide setting-hint" id="connection-hint"></p>
+        </div>
+        <div class="connection-check">
+          <button type="button" class="button secondary" id="test-connection" aria-describedby="connection-result">Test connection</button>
+          <p id="connection-result" role="status" aria-atomic="true"></p>
         </div>
       </div></section>
       <div class="button-row start"><button type="submit" class="button dark">Save settings</button></div>
@@ -189,6 +287,7 @@ export function renderSettings(settings, target, update, reloadLibrary) {
     <section class="panel"><h2>Migrate from Mendeley</h2><p class="muted">Import your existing metadata, collections, and matched local PDFs once.</p><div class="button-row start"><button type="button" class="button secondary" data-migrate>Open migration</button></div></section>
     </div>`;
   const form = target.querySelector("#settings-form");
+  if (!settings.backend_version) showLegacyVersion(target.querySelector("#backend-version"));
   // A running backend can serve updated static files before it restarts.
   // GET advertises its supported settings, except for the write-only password.
   const supported = (name) => name === "webdav_password" || Object.hasOwn(settings, name);
@@ -201,6 +300,7 @@ export function renderSettings(settings, target, update, reloadLibrary) {
   if (!supported("mirror_documents")) {
     form.querySelector("#mirror-documents-hint").textContent = "Restart Elementley’s background process to enable on-demand downloads.";
   }
+  bindConnection(form, settings);
   const zoomMode = form.elements.namedItem("pdf_default_zoom_mode");
   const zoomPercent = form.elements.namedItem("pdf_default_zoom_percent");
   function showFixedZoom() {
@@ -210,7 +310,11 @@ export function renderSettings(settings, target, update, reloadLibrary) {
   zoomMode.addEventListener("change", showFixedZoom);
   showFixedZoom();
   listenForm(form, async (data) => {
-    const body = Object.fromEntries([...data].filter(([key, value]) => key !== "webdav_password" || value !== "").map(([key, value]) => [key, String(value).trim()]));
+    const body = connectionValues(data);
+    for (const [key, value] of data) {
+      if (!key.startsWith("webdav_")) body[key] = String(value).trim();
+    }
+    for (const key of Object.keys(body)) if (!supported(key)) delete body[key];
     for (const checkbox of form.querySelectorAll('input[type="checkbox"][name]:enabled')) {
       body[checkbox.name] = data.has(checkbox.name);
     }

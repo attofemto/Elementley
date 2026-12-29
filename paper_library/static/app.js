@@ -1,6 +1,6 @@
 import { actions, api, byId, closeDialog, dialog, escape, field, listenForm, metadataFields, report, routeId, toast } from "./ui.js";
 import { activeReaderArticle, closeReader, connectReaderAutoRead, connectReaderDefaults, connectReaderHistory, connectReaderInspector, refreshReaderAfterSync, refreshReaderArticles, showReader } from "./reader.js?v=38f98fa24b31";
-import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=5e24a810d8d9";
+import { renderActivity, renderConflicts, renderSettings } from "./workspace.js?v=575e315c6de3";
 import { showContextMenu } from "./context-menu.js?v=cdca29390ddc";
 import { collectionIcons, collectionIcon } from "./collection-icons.js?v=e43ddcc75086";
 import { bindPanelSizing } from "./panel-sizing.js?v=a95a7633b8df";
@@ -113,6 +113,11 @@ function updateStatus(status, articles = []) {
   const priorConflicts = new Map(trashConflicts(state.status).map((item) => [item.key, JSON.stringify(item.variants)]));
   const priorReaderSync = readerSyncChanges(state.status);
   state.status = status || state.status;
+  const backend = state.view === "settings" && byId("backend-version");
+  if (backend && status?.backend_version && backend.textContent !== status.backend_version) {
+    backend.textContent = status.backend_version;
+    byId("settings-backend-changed").hidden = false;
+  }
   const changedConflicts = [];
   for (const item of trashConflicts(state.status)) {
     if (priorConflicts.get(item.key) !== JSON.stringify(item.variants)) changedConflicts.push(item.key);

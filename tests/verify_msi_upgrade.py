@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -91,6 +92,13 @@ def run_backend(location, home, client, version):
 
 
 def verify(folder, baseline):
+    with (PROJECT / "pyproject.toml").open("rb") as stream:
+        current = tomllib.load(stream)["project"]["version"]
+    baseline_number = tuple(map(int, baseline.split(".")))
+    if baseline_number >= tuple(map(int, current.split("."))):
+        raise ValueError(f"Choose an MSI older than {current} to exercise an upgrade")
+    supports_mirroring = baseline_number >= (0, 1, 2)
+    supports_shutdown = baseline_number >= (0, 1, 3)
     upgrade, old_code, updated_code = uuid4(), uuid4(), uuid4()
     msi.PRODUCT_NAMESPACE = upgrade
     msi.REGISTRY_KEY = "Software\\ElementleyLifecycleTest-" + upgrade.hex
@@ -110,10 +118,14 @@ def verify(folder, baseline):
     installed = folder / "Installed app"
     extract_payload(PROJECT / f"dist/Elementley-{baseline}-win-x64.msi", installed)
     packages = []
-    for version, code in ((baseline, old_code), ("0.1.3", updated_code)):
+    for version, code in ((baseline, old_code), (current, updated_code)):
         files = folder / ("package-" + version)
-        for name in ("runtime/pythonw.exe", "launcher/start_backend.py", "paper_library/__main__.py",
-                     "paper_library/api.py", "paper_library/library.py", "paper_library/sync.py"):
+        # Stage each version's complete backend so upgrades cannot import old
+        # modules from the extracted baseline alongside current API code.
+        source_root = installed if code == old_code else PROJECT
+        modules = sorted((source_root / "paper_library").glob("*.py"))
+        for name in ("runtime/pythonw.exe", "launcher/start_backend.py", "paper_library/citation_styles.json",
+                     *(module.relative_to(source_root).as_posix() for module in modules)):
             target = files / name
             target.parent.mkdir(parents=True, exist_ok=True)
             if code == old_code:
@@ -124,8 +136,8 @@ def verify(folder, baseline):
                 source = target.read_text(encoding="utf-8")
                 assert source.count("port=8765") == 1
                 target.write_text(source.replace("port=8765", f"port={port}"), encoding="utf-8")
-        packages.append(fixture_package(folder, code, upgrade, version, files, helper if code == updated_code else None,
-                                        installed, wix))
+        stop_helper = helper if code == updated_code or supports_shutdown else None
+        packages.append(fixture_package(folder, code, upgrade, version, files, stop_helper, installed, wix))
     process = None
     active = None
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", headers={"X-Paper-Library": "1"}, trust_env=False) as client:
@@ -136,28 +148,31 @@ def verify(folder, baseline):
             settings = "/api/v1/settings"
             client.patch(settings, json={"auto_mark_read": True}).raise_for_status()
             changed = client.patch(settings, json={"mirror_documents": False})
-            if baseline == "0.1.2":
+            if supports_mirroring:
                 changed.raise_for_status()
             else:
                 assert changed.status_code == 400 and "mirror_documents" in changed.json()["detail"]
             invoke_msi(folder, "upgrade", "/i", packages[1])
             active = updated_code
-            assert process.wait(5) is not None
+            exit_code = process.wait(5)
+            if supports_shutdown:
+                assert exit_code == 0
             print(f"Upgrade stopped the installed {baseline} runtime.")
-            process = run_backend(installed, home, client, "0.1.3")
+            process = run_backend(installed, home, client, current)
             saved = client.get(settings).json()
-            assert saved["auto_mark_read"] is True and saved["mirror_documents"] == (baseline != "0.1.2")
+            assert saved["backend_version"] == current
+            assert saved["auto_mark_read"] is True and saved["mirror_documents"] is (not supports_mirroring)
             assert client.patch(settings, json={"mirror_documents": False}).json()["mirror_documents"] is False
             invoke_msi(folder, "repair", "/fa", "{" + str(active) + "}")
             assert process.wait(5) == 0
-            process = run_backend(installed, home, client, "0.1.3")
+            process = run_backend(installed, home, client, current)
             assert client.get(settings).json()["mirror_documents"] is False
             print("Repair stopped the running backend and preserved the download setting.")
             invoke_msi(folder, "uninstall", "/x", "{" + str(active) + "}")
             active = None
             assert process.wait(5) == 0
             assert not (installed / "runtime/pythonw.exe").exists() and (home / "library.sqlite").exists()
-            print("0.1.3 kept settings, accepted changes and shut down cleanly on uninstall. Library preserved.")
+            print(f"{current} kept settings, accepted changes and shut down cleanly on uninstall. Library preserved.")
         finally:
             if process and process.poll() is None:
                 process.terminate()
@@ -168,7 +183,7 @@ def verify(folder, baseline):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", choices=("0.1.0", "0.1.1", "0.1.2"), default="0.1.2")
+    parser.add_argument("--baseline", choices=("0.1.0", "0.1.1", "0.1.2", "0.1.3"), default="0.1.3")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="elementley-msi-lifecycle-") as work:
         verify(Path(work).resolve(), args.baseline)

@@ -41,7 +41,7 @@ from .migration import (
 )
 from .pdfs import inspect_pdf, managed_annotation_refs, normalize_doi, original_annotations, read_only, validate_annotation
 from .store import DIGEST, FIELDS, ID, normalize_library_timestamp, operation, stable_id
-from .sync import SyncError, fetch_attachment, synchronize, webdav_connection
+from .sync import SyncError, fetch_attachment, probe_webdav, synchronize, webdav_connection
 
 
 STATIC = Path(__file__).parent / "static"
@@ -374,7 +374,7 @@ def create_app(root=None, *, run_worker=True):
             for thread in threads:
                 thread.join()
 
-    app = FastAPI(title="Elementley", version="0.1.3", lifespan=lifespan)
+    app = FastAPI(title="Elementley", version="0.1.4", lifespan=lifespan)
     app.state.stop_workers = stopped
     app.state.library = library
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -423,7 +423,8 @@ def create_app(root=None, *, run_worker=True):
 
     @app.get(API + "/health")
     def health():
-        return {"service": "didairot-paper-library", "ready": True, "data_root": str(store.root)}
+        return {"service": "didairot-paper-library", "ready": True, "data_root": str(store.root),
+                "backend_version": app.version}
 
     def needs_review(article, duplicate_keys):
         return bool(article.get("review") or article["id"] in duplicate_keys)
@@ -466,7 +467,7 @@ def create_app(root=None, *, run_worker=True):
                     **(citation_review if citation_review is not None else review_summary(articles)),
                 })
             return {"sync_state": library.sync_state, "last_sync": library.last_sync, "error": library.sync_error,
-                    "library_id": store.library_id, "device_id": store.actor,
+                    "library_id": store.library_id, "device_id": store.actor, "backend_version": app.version,
                     "library_revision": f"{server_revision}:{revision}:{store.download_revision}",
                     "pdf_revision": f"{server_revision}:{store.pdf_revision}",
                     "search_revision": store.search_revision,
@@ -491,22 +492,71 @@ def create_app(root=None, *, run_worker=True):
             has_secret = bool(credentials(settings))
         except keyring.errors.KeyringError:
             has_secret = False
-        return dict(settings, citation_styles=CITATION_STYLES, webdav_password_set=has_secret)
+        return dict(settings, citation_styles=CITATION_STYLES, webdav_password_set=has_secret,
+                    backend_version=app.version)
+
+    def connection_settings(data):
+        password = data.pop("webdav_password", None)
+        settings = {**library.settings(), **data}
+        url, username = settings["webdav_url"], settings["webdav_username"]
+        if not isinstance(url, str) or not isinstance(username, str) or len(url) > 2048 or len(username) > 2048:
+            raise ValueError("Check the Nextcloud folder URL and username.")
+        if password is not None and not isinstance(password, str):
+            raise ValueError("Enter a Nextcloud app or share password.")
+        if url:
+            try:
+                parsed = urlsplit(url)
+                valid = (parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                         and parsed.password is None and not parsed.query and not parsed.fragment
+                         and parsed.path.strip("/") and parsed.port != 0 and not any(c in url for c in "\r\n\t\\"))
+                if not valid:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("Enter an HTTPS Nextcloud folder URL without credentials, query or fragment.") from None
+            _, login = webdav_connection(url, username)
+            if login != username:
+                settings["webdav_username"] = data["webdav_username"] = login
+        if password and (not url or not settings["webdav_username"]):
+            raise ValueError("Enter a sync folder URL and a username, or paste a Nextcloud share link.")
+        return settings, password
+
+    @app.post(API + "/settings/test-connection")
+    def test_connection(data: dict):
+        if set(data) - {"webdav_url", "webdav_username", "webdav_password"}:
+            raise ValueError("Only Nextcloud connection details can be tested.")
+        settings, password = connection_settings(data)
+        url, username = settings["webdav_url"], settings["webdav_username"]
+        if not url:
+            raise ValueError("Enter a Nextcloud sync folder URL.")
+        if not username:
+            raise ValueError("Enter your Nextcloud username for this WebDAV account.")
+        share = webdav_connection(url, "")[1] == "anonymous"
+        if not password:
+            try:
+                password = credentials(settings)
+            except keyring.errors.KeyringError:
+                raise HTTPException(503, "Windows credential storage is unavailable. Enter the password to test.") from None
+        if not password:
+            raise ValueError("Enter the share password." if share else "Enter your Nextcloud app password.")
+        try:
+            remote = probe_webdav(url, username, password)
+        except SyncError as error:
+            raise HTTPException(502, str(error)) from error
+        with store.lock:
+            if remote is None:
+                state, message = "empty", "Folder accessible. No Elementley library was found here."
+            elif remote == store.library_id:
+                state, message = "same", "Connected. This folder contains your current Elementley library."
+            elif store.history:
+                state, message = "different", "Connected to a different library. Check the folder before syncing."
+            else:
+                state, message = "available", "Connected. This PC can join the Elementley library in this folder."
+        return {"mode": "share" if share else "account", "library": state, "message": message}
 
     @app.patch(API + "/settings")
     def patch_settings(data: dict):
-        password = data.pop("webdav_password", None)
-        settings = {**library.settings(), **data}
-        url = settings.get("webdav_url")
-        if url:
-            parsed = urlsplit(url)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-                raise ValueError("Enter an HTTPS Nextcloud WebDAV folder URL without credentials")
-            _, username = webdav_connection(url, settings.get("webdav_username"))
-            if username != settings.get("webdav_username"):
-                settings["webdav_username"] = data["webdav_username"] = username
-        if password and (not isinstance(password, str) or not url or not settings.get("webdav_username")):
-            raise ValueError("Enter a sync folder URL and a username, or paste a Nextcloud share link.")
+        settings, password = connection_settings(data)
+        url = settings["webdav_url"]
         with library.lock:
             library.save_settings(data)
             if password:

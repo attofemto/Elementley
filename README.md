@@ -51,7 +51,7 @@ Removing a download affects only this phone. **Sign in again** updates credentia
 
 ## Install on Windows
 
-1. Download [Elementley 0.1.3 for Windows x64](dist/Elementley-0.1.3-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.3-win-x64.msi.sha256)
+1. Download [Elementley 0.1.4 for Windows x64](dist/Elementley-0.1.4-win-x64.msi) and open the MSI. Save your edits and close the Elementley window before upgrading. Run the new MSI directly. [SHA-256 checksum](dist/Elementley-0.1.4-win-x64.msi.sha256)
 2. Select **Next**. On **Destination Folder**, keep `%LOCALAPPDATA%\Programs\Elementley` or select **Change** to choose a dedicated local folder your Windows account can write to.
 3. Select **Next → Install**, then **Finish**. Open **Elementley** from the Start menu.
 
@@ -62,7 +62,7 @@ The 28 MB download installs about 103 MB of app files. The MSI includes Python, 
 For an unattended install, run this from Command Prompt in the download folder. Set `INSTALLFOLDER` to the full destination path or omit it to accept the default.
 
 ```bat
-msiexec.exe /i ".\Elementley-0.1.3-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
+msiexec.exe /i ".\Elementley-0.1.4-win-x64.msi" /qn INSTALLFOLDER="D:\My Apps\Elementley"
 ```
 
 ### Upgrade or uninstall on Windows
@@ -156,9 +156,19 @@ Select **Move to Trash** to hide a paper from active collections, search results
 ## Connect another PC through Nextcloud
 
 1. In Nextcloud, choose a dedicated folder for Elementley synchronization. In the first PC’s **Settings**, paste a password-protected share link with editing access and enter its share password. You can also enter the folder’s HTTPS WebDAV URL, your Nextcloud username, and a Nextcloud app password. An account URL typically ends with `/remote.php/dav/files/your-username/Elementley`. [Nextcloud WebDAV](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
-2. Save the settings and use **Sync**. Check **Activity** for the result. The application stores PDF bases and change records in the remote folder. The organized PDFs and BibTeX files are generated on each PC.
+2. Choose **Test connection** to check the folder before saving, then **Save settings** and use **Sync**. Check **Activity** for the result. The application stores PDF bases and change records in the remote folder. The organized PDFs and BibTeX files are generated on each PC.
 3. Install the same Elementley version on the other PC. Start with an empty local library and point **Settings → Nextcloud WebDAV** at the same folder. Before saving, choose whether to **Keep all documents offline on this PC**. Save and sync. Each PC can use its own watched, managed, and BibTeX directories.
 4. Changes made offline are queued. After both PCs reconnect, check **Conflicts** for edits that need a decision. Confirmed resolutions synchronize like other changes.
+
+### Check the running version and Nextcloud connection
+
+Open **Settings** to see **Running backend**. This version comes from the process serving that window. After an upgrade, reopen Elementley from the Start menu if the older service is still running.
+
+- **Share link** — Paste the password-protected share URL and enter the share password. Elementley hides the username field and supplies Nextcloud’s required `anonymous` login internally. [Nextcloud public WebDAV authentication](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html)
+- **WebDAV account** — Enter the account folder URL, your Nextcloud username, and an app password.
+- **Test connection** checks read access to the folder and looks for the library identifier. It uses the password you entered or the password saved for that exact account and URL. It does not save settings, upload files, start a sync, or test write permission.
+
+For a private server, run **Test connection** on the affected PC. A DNS error means the PC could not resolve the server name. If the server uses Tailscale, check that the PC is connected to the right network and using its DNS settings. If the test succeeds and sync fails, check **Activity** for the failing step and confirm that the folder allows editing. When reporting an issue, share the version and the error text. Keep the link and password private.
 
 ### Choose what to download on each Windows PC
 
@@ -182,7 +192,9 @@ python -m venv .venv
 
 With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
 
-On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.2 backend, settings persistence, and removal. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
+On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.3 backend, repair, settings persistence, and removal. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
+
+Run `tests\verify_connection_browser.py` to check the running version, share links, account usernames, password handling and read-only tests in Edge with synthetic credentials and a simulated server.
 
 Run `tests\verify_on_demand_browser.py` to test the per-PC download setting, cloud-only browsing, and offline reopening with disposable libraries and simulated Nextcloud storage.
 
