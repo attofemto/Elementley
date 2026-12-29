@@ -6,6 +6,7 @@ The real product codes, registry keys, shortcuts, profiles and network folder ar
 """
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -26,6 +27,29 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 from installer import elementley_msi as msi
 from installer.build_msi import build_winexe
+
+
+# This release contains all five historical Windows baselines and their checksums.
+BASELINE_COMMIT = "d283042d2de5b878666753de26192681dac6563d"
+
+
+def baseline_package(folder, version):
+    name = f"Elementley-{version}-win-x64.msi"
+    package = PROJECT / "dist" / name
+    if not package.is_file():
+        package = folder / name
+        for path in (package, package.with_suffix(".msi.sha256")):
+            try:
+                with path.open("xb") as target:
+                    subprocess.run(["git", "cat-file", "blob", f"{BASELINE_COMMIT}:dist/{path.name}"],
+                                   cwd=PROJECT, stdout=target, check=True)
+            except (FileNotFoundError, subprocess.CalledProcessError) as error:
+                raise RuntimeError(f"Use a full Git checkout or supply {name} and its .sha256 in dist.") from error
+    with package.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if package.with_suffix(".msi.sha256").read_text(encoding="ascii").split() != [digest, name]:
+        raise ValueError(f"Checksum mismatch for {name}")
+    return package
 
 
 def fixture_package(folder, code, upgrade, generation, files, helper, previous, wix):
@@ -97,6 +121,7 @@ def verify(folder, baseline):
     baseline_number = tuple(map(int, baseline.split(".")))
     if baseline_number >= tuple(map(int, current.split("."))):
         raise ValueError(f"Choose an MSI older than {current} to exercise an upgrade")
+    baseline_msi = baseline_package(folder, baseline)
     supports_mirroring = baseline_number >= (0, 1, 2)
     supports_shutdown = baseline_number >= (0, 1, 3)
     upgrade, old_code, updated_code = uuid4(), uuid4(), uuid4()
@@ -116,7 +141,7 @@ def verify(folder, baseline):
     wix = folder / "wix/tools/net6.0/any/wix.dll"
     home = folder / "Test library"
     installed = folder / "Installed app"
-    extract_payload(PROJECT / f"dist/Elementley-{baseline}-win-x64.msi", installed)
+    extract_payload(baseline_msi, installed)
     packages = []
     for version, code in ((baseline, old_code), (current, updated_code)):
         files = folder / ("package-" + version)

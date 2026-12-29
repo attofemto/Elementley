@@ -212,7 +212,7 @@ python -m venv .venv
 
 With Playwright installed in the app environment, run `tests\verify_pdf_reader_browser.py` with the same Python executable to test the reader against a temporary library in Edge. Use `--channel chrome` for an installed Chrome or `--browser-executable` for a portable browser. The test checks cross-page Notes jumps, navigation history, and saving an edit to the managed PDF. It includes image-only search when Tesseract is available.
 
-On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.3 backend, repair, settings persistence, and removal. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
+On a Windows build machine, run `tests\verify_msi_upgrade.py` to exercise installation, upgrade from a running 0.1.4 backend, repair, settings persistence, and removal. The test retrieves the selected older MSI and its checksum from local Git history into a temporary folder. For a shallow checkout, supply both files in `dist/` or use a full clone. This opt-in test downloads the pinned WiX tools and runs Windows Installer on temporary per-user packages with unique product codes, a separate local port and a disposable library.
 
 Run `tests\verify_connection_browser.py` to check the running version, share links, account usernames, password handling and read-only tests in Edge with synthetic credentials and a simulated server.
 
